@@ -17,7 +17,7 @@ const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const song = new Audio();
 let songReady = false;
 fetch('audio/song.mp3', { method: 'HEAD' }).then(r => {
-  if (!r.ok) return;
+  if (!r.ok || !(r.headers.get('content-type') || '').startsWith('audio')) return;   // no song here
   song.src = 'audio/song.mp3';
   song.loop = true;
   song.volume = 0.85;
