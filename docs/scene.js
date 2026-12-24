@@ -19,6 +19,8 @@ export const K = {
   GARLAND: 5,   // emissive gold rope that slowly lights up
   GROUND: 6,    // lit snow that also catches reflections
   GIFT: 7,      // lit present: box, ribbon, bow
+  BRANCH: 8,    // woody branch spine; grows tip-first
+  TRUNK: 9,     // the trunk; climbs from the seed and thickens
 };
 
 export const GROUND = -0.93;
@@ -26,15 +28,30 @@ export const STAR_Y = 1.13;
 
 // The opening, in seconds from the start.
 export const T = {
-  treeFrom: 2.0, treeTo: 9.0,       // assembles bottom to top
-  garlandFrom: 8.6, garlandTo: 11.0,
-  ornamentsFrom: 10.6, ornamentsTo: 12.6,
-  giftsFrom: 11.2, giftsTo: 12.8,
-  lightsFrom: 11.6, lightsTo: 13.2,
-  star: 13.4,                      // star + particle burst
-  heading: 14.6,                   // MERRY CHRISTMAS, letter by letter
-  message: 16.8,
+  seedFrom: 0.9, seedLand: 2.0,    // a seed falls onto the snow
+  sprout: 2.3,                     // a shoot breaks through
+  trunkFrom: 2.6, trunkTo: 10.8,   // the trunk climbs to full height
+  mature: 13.4,                    // every branch has finished growing
+  garlandFrom: 13.4, garlandTo: 15.6,
+  lightsFrom: 13.8, lightsTo: 15.8,
+  ornamentsFrom: 14.8, ornamentsTo: 16.4,
+  giftsFrom: 15.6, giftsTo: 16.8,
+  starFrom: 16.6, star: 18.4,      // the star descends and lands
+  heading: 19.2,                   // MERRY CHRISTMAS, letter by letter
 };
+
+// Height of the trunk above the ground at time t: a gentle start, steady
+// climb, and a slow finish, like a time-lapse of a growing tree.
+export const TRUNK_H = 0.98 - GROUND;
+export function trunkHeight(t) {
+  const x = Math.min(1, Math.max(0, (t - T.trunkFrom) / (T.trunkTo - T.trunkFrom)));
+  return TRUNK_H * (x * x * (3 - 2 * x) * 0.75 + x * 0.25);
+}
+function timeTrunkReaches(h) {
+  let lo = T.trunkFrom, hi = T.trunkTo;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (trunkHeight(m) < h) lo = m; else hi = m; }
+  return hi;
+}
 
 // ---------------------------------------------------------------------------
 function rng(seed) {
@@ -62,7 +79,8 @@ function rng(seed) {
 
 const TAU = Math.PI * 2;
 const FIELDS = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'r', 'g', 'b', 'rise', 'dur',
-                'px', 'py', 'pz', 'sx', 'sy', 'sz', 'tw', 'tph'];
+                'px', 'py', 'pz', 'sx', 'sy', 'sz', 'tw', 'tph',
+                'u', 's', 'bid', 'dyd'];   // growth: along the branch, along the side shoot, branch, droop
 
 class Builder {
   constructor() { for (const f of FIELDS) this[f] = []; this.ch = []; this.kind = []; }
@@ -75,6 +93,7 @@ class Builder {
     this.px.push(p.px ?? p.x); this.py.push(p.py ?? p.y); this.pz.push(p.pz ?? p.z);
     this.sx.push(p.sx ?? 0); this.sy.push(p.sy ?? 0); this.sz.push(p.sz ?? 0);
     this.tw.push(p.tw ?? 0); this.tph.push(p.tph ?? 0);
+    this.u.push(p.u ?? 0); this.s.push(p.s ?? 0); this.bid.push(p.bid ?? -1); this.dyd.push(p.dyd ?? 0);
     this.ch.push(p.ch); this.kind.push(p.kind);
   }
   get length() { return this.x.length; }
@@ -92,7 +111,11 @@ class Builder {
 const Y_LOW = -0.50, Y_TOP = 0.98, BASE_R = 0.86, WHORLS = 34;
 const reach = hn => BASE_R * (1 - hn) + 0.03;
 
-function foliage(B, R, density) {
+function foliage(B, R, density, branches) {
+  // Each branch sprouts when the growing trunk passes its height, then
+  // extends tip-first over its own lifetime: a bare twig that curves and
+  // droops as it lengthens, putting out side shoots that grow their own
+  // tufts of needles. Lower branches sprout first and grow longest.
   const tips = [];
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let w = 0; w < WHORLS; w++) {
@@ -106,31 +129,53 @@ function foliage(B, R, density) {
       const th = off + TAU * b / nb + R.normal() * 0.1;
       const L = reach(hn) * (1.1 - 0.32 * tier) * whorlLen * R.range(0.86, 1.08);
       const yb = y0 + R.normal() * 0.01;
-      const n = Math.floor(density * L * L) + 30;
+      const drop = 0.27 + 0.08 * (1 - hn);
+      const bid = branches.length;
+      const emerge = timeTrunkReaches(yb - GROUND) + 0.1 + R() * 0.25;
+      const grow = 1.9 + 3.3 * (1 - hn) * R.range(0.85, 1.1);
+      branches.push({ emerge, grow, phase: R() * TAU, len: L });
       const c = Math.cos(th), s = Math.sin(th);
-      for (let i = 0; i < n; i++) {
-        const u = Math.pow(R(), 0.6);               // more needles toward the tip
-        const v = R() * 2 - 1;
-        const wid = L * 0.36 * Math.sin(Math.PI * (0.12 + 0.88 * u));
-        const lat = v * wid;
-        const r = L * u;
-        // Branches rise a little, then droop; the sides hang lower.
-        const dy = L * (0.10 * u - (0.27 + 0.08 * (1 - hn)) * u * u) - 0.22 * Math.abs(lat) + R.normal() * 0.005;
-        const x = r * c - lat * s, z = r * s + lat * c, y = yb + dy;
-        const g = R();
-        const t = 0.22 + 0.78 * Math.pow(u, 1.3) * g;
-        const shadow = 1 - 0.28 * Math.abs(v);
-        let cr = (0.04 + 0.42 * t) * shadow, cg = (0.26 + 0.62 * t) * shadow, cb = (0.12 + 0.24 * t) * shadow;
-        if (u > 0.85 && R() < 0.035) { cr = 0.86; cg = 0.92; cb = 0.98; }   // frost on a few tips
-        const sc = 0.18 + 0.3 * R();                      // fly-in offset
-        B.add({
-          x, y, z, nx: c * 0.6 + R.normal() * 0.4, ny: 0.8 + R.normal() * 0.4, nz: s * 0.6 + R.normal() * 0.4,
-          r: cr, g: cg, b: cb, ch: G['*'], kind: K.FOLIAGE,
-          rise: T.treeFrom + (T.treeTo - T.treeFrom - 1.2) * hn + 0.4 * u + R() * 0.3, dur: 1.1,
-          px: 0, py: yb, pz: 0,
-          sx: R.normal() * sc, sy: R.normal() * sc + 0.15, sz: R.normal() * sc,
-        });
-        if (u > 0.7) tips.push(B.length - 1);
+      const curl = R.normal() * 0.25;               // a little sideways curve
+      const spine = u => {
+        const r = L * u, bend = curl * L * u * u;
+        return [r * c - bend * s, yb + L * (0.10 * u - drop * u * u), r * s + bend * c];
+      };
+      // The woody spine, drawn under the needles: it shows while young.
+      const ns = Math.floor(30 + L * 150);
+      for (let i = 0; i < ns; i++) {
+        const u = i / ns, [x, y, z] = spine(u), k = R.range(0.8, 1);
+        B.add({ x, y, z, nx: 0, ny: 1, nz: 0, r: 0.30 * k, g: 0.22 * k, b: 0.12 * k,
+          ch: G['-'], kind: K.BRANCH, rise: 0, dur: 1, px: x, py: y, pz: z,
+          u, s: 0, bid, dyd: L * drop * u * u });
+      }
+      // Side shoots in alternating pairs, each with needle tufts.
+      const M = Math.round(5 + L * 22);
+      const needles = Math.floor(density * L * L) + 30;
+      for (let k = 0; k < M; k++) {
+        const uk = Math.min(0.97, (k + 0.5) / M * 0.94 + R.normal() * 0.015);
+        const [ax, ay, az] = spine(uk);
+        const side = k % 2 ? 1 : -1;
+        const len = L * 0.36 * Math.sin(Math.PI * (0.12 + 0.88 * uk)) * R.range(0.8, 1.2);
+        // shoot direction: forward along the branch and out to one side
+        const fx = c, fz = s, sx = -s * side, sz = c * side;
+        const dx = fx * 0.5 + sx * 0.86, dz = fz * 0.5 + sz * 0.86;
+        const per = Math.max(4, Math.round(needles / M * R.range(0.8, 1.2)));
+        for (let q = 0; q < per; q++) {
+          const sp = Math.pow(R(), 0.75);
+          const tuft = 0.011 * (0.4 + sp);
+          const x = ax + dx * len * sp + R.normal() * tuft;
+          const z = az + dz * len * sp + R.normal() * tuft;
+          const y = ay - 0.24 * len * sp * sp - 0.1 * len * sp + R.normal() * tuft * 0.8;
+          const g = R();
+          const t = 0.22 + 0.78 * Math.pow(uk, 1.2) * (0.5 + 0.5 * sp) * g;
+          const shadow = 1 - 0.25 * sp;
+          let cr = (0.04 + 0.42 * t) * shadow, cg = (0.26 + 0.62 * t) * shadow, cb = (0.12 + 0.24 * t) * shadow;
+          if (uk > 0.8 && sp > 0.7 && R() < 0.04) { cr = 0.86; cg = 0.92; cb = 0.98; }   // frost
+          B.add({ x, y, z, nx: c * 0.6 + R.normal() * 0.4, ny: 0.8 + R.normal() * 0.4, nz: s * 0.6 + R.normal() * 0.4,
+            r: cr, g: cg, b: cb, ch: G['*'], kind: K.FOLIAGE, rise: 0, dur: 1,
+            px: ax, py: ay, pz: az, u: uk, s: sp, bid, dyd: L * drop * uk * uk });
+          if (uk > 0.6 && sp > 0.55) tips.push(B.length - 1);
+        }
       }
     }
   }
@@ -164,25 +209,26 @@ function envelope(B, from, to) {
 }
 
 function trunk(B, R) {
-  for (let i = 0; i < 1400; i++) {
-    const th = R() * TAU, y = R.range(GROUND, Y_LOW + 0.1), r = 0.07;
+  // The whole trunk, from the soil to the leader at the tip; it tapers.
+  for (let i = 0; i < 5200; i++) {
+    const th = R() * TAU, y = R.range(GROUND - 0.01, Y_TOP), hr = (y - GROUND) / TRUNK_H;
+    const r = 0.072 * (1 - 0.85 * hr) + 0.004;
     const k = R.range(0.75, 1);
     B.add({ x: r * Math.cos(th), y, z: r * Math.sin(th), nx: Math.cos(th), ny: 0, nz: Math.sin(th),
-      r: 0.36 * k, g: 0.22 * k, b: 0.12 * k, ch: G['|'], kind: K.LIT,
-      rise: T.treeFrom - 0.4 + (y - GROUND), dur: 0.7, px: 0, py: GROUND, pz: 0 });
+      r: 0.36 * k, g: 0.22 * k, b: 0.12 * k, ch: G['|'], kind: K.TRUNK, rise: 0, dur: 1 });
   }
 }
 
 function ground(B, R) {
   // A wide snowy plane: denser near the tree, a soft mound round the trunk.
-  for (let i = 0; i < 7000; i++) {
+  for (let i = 0; i < 4600; i++) {
     const r = 1.35 * Math.pow(R(), 0.9), th = R() * TAU;
     const q = Math.min(1, r / 1.25);
     const y = GROUND + 0.06 * Math.max(0, 1 - q * q) + R.normal() * 0.004;
-    const k = R.range(0.7, 1) * (1 - 0.6 * Math.pow(r / 1.35, 1.5));   // fades into the night
+    const k = R.range(0.45, 1) * (1 - 0.6 * Math.pow(r / 1.35, 1.5));   // fades into the night
     B.add({ x: r * Math.cos(th), y, z: r * Math.sin(th), nx: Math.cos(th) * 0.25 * (1 - q), ny: 1, nz: Math.sin(th) * 0.25 * (1 - q),
       r: 0.78 * k, g: 0.85 * k, b: 1.0 * k, ch: R.pick([G['.'], G[':'], G['.'], G["'"]]), kind: K.GROUND,
-      rise: 0.3 + 1.2 * R(), dur: 1.2, tw: R() < 0.04 ? 1 : 0, tph: R() * TAU });
+      rise: -1, dur: 0.5, tw: R() < 0.04 ? 1 : 0, tph: R() * TAU });
   }
 }
 
@@ -253,7 +299,7 @@ function lights(B, R, tips) {
     const hn = Math.min(1, Math.max(0, (y - Y_LOW) / (Y_TOP - Y_LOW)));
     const [r, g, b] = R.pick(warm, [0.4, 0.3, 0.2, 0.1]);
     B.add({ x, y, z, nx: x, ny: 0, nz: z, r, g, b, ch: G['*'], kind: K.LIGHT,
-      rise: T.lightsFrom + (T.lightsTo - T.lightsFrom - 0.3) * hn + R() * 0.2, dur: 0.3,
+      rise: T.lightsFrom + (T.lightsTo - T.lightsFrom - 0.3) * ((hn * 4 + ((Math.atan2(z, x) / TAU + 1) % 1)) / 5), dur: 0.3,
       tw: R.range(0.6, 2.2), tph: R() * TAU });
   }
 }
@@ -266,7 +312,7 @@ function star(B, R) {
     const heart = Math.max(0, 1 - d / 0.05);
     B.add({ x: qx, y: STAR_Y + qy, z: R.normal() * 0.003, nx: 0, ny: 0, nz: -1,
       r: bright, g: (0.74 + 0.23 * heart) * bright, b: (0.2 + 0.62 * heart) * bright, ch: glyph, kind: K.STAR,
-      rise: T.star + 0.35 * d / 0.27, dur: 0.35, px: 0, py: STAR_Y, pz: 0,
+      rise: T.starFrom, dur: 0.5, px: 0, py: STAR_Y, pz: 0,
       tw: R.range(1.5, 4), tph: R() * TAU });
   };
   const ro = 0.165, ri = 0.066, vx = [], vy = [];
@@ -345,7 +391,8 @@ function gifts(B, R) {
 export function buildScene({ seed = 7, density = 1800 } = {}) {
   const R = rng(seed);
   const B = new Builder();
-  const tips = foliage(B, R, density);
+  const branches = [];
+  const tips = foliage(B, R, density, branches);
   const folEnd = B.length;
   const env = envelope(B, 0, folEnd);
   trunk(B, R);
@@ -357,6 +404,9 @@ export function buildScene({ seed = 7, density = 1800 } = {}) {
   gifts(B, R);
   const scene = B.finish();
   scene.folEnd = folEnd;
+  scene.bEmerge = Float32Array.from(branches, b => b.emerge);
+  scene.bGrow = Float32Array.from(branches, b => b.grow);
+  scene.bPhase = Float32Array.from(branches, b => b.phase);
   return scene;
 }
 

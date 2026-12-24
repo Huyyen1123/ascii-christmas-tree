@@ -19,7 +19,7 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500&family=JetBrains+Mono:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&display=swap">
 <style>
   /* A winter night: deep midnight blue, a little lighter where the tree stands. */
   :root { color-scheme: dark; }
@@ -38,17 +38,6 @@
     content: ""; position: fixed; inset: 0; pointer-events: none;
     background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 60%, rgba(0, 2, 8, 0.55) 100%);
   }
-  .message {
-    position: fixed; left: 0; right: 0;
-    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 34px);
-    margin: 0; text-align: center; z-index: 2;
-    font: italic 500 clamp(19px, 3.4vw, 30px) "Cormorant Garamond", Georgia, serif;
-    letter-spacing: 0.02em; color: #f7e9c8;
-    text-shadow: 0 0 18px rgba(255, 200, 110, 0.35);
-    opacity: 0; transform: translateY(6px);
-    transition: opacity 2s ease, transform 2s ease;
-  }
-  .message.on { opacity: 1; transform: none; }
   .replay {
     position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 2;
@@ -59,12 +48,11 @@
   .replay.on { opacity: 1; pointer-events: auto; }
   .replay:hover, .replay:focus-visible { color: #ffd98a; }
   .replay:focus-visible { outline: 1px solid rgba(255, 217, 138, 0.6); outline-offset: 2px; border-radius: 4px; }
-  @media (prefers-reduced-motion: reduce) { .message, .replay { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .replay { transition: none; } }
 </style>
 </head>
 <body>
 <canvas id="scene" role="img" aria-label="Merry Christmas: a rotating Christmas tree made of thousands of characters, with golden garlands, ornaments, a glowing star and presents in the falling snow."></canvas>
-<p id="message" class="message">Made with love, just for you ♡</p>
 <button id="replay" class="replay" type="button">↻ replay</button>
 <script type="module" src="app.js"></script>
 </body>

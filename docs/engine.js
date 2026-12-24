@@ -4,7 +4,7 @@
 // character. Glow, reflections in the snow, falling snow, the star's particle
 // burst and the heading are all made of characters too.
 
-import { GLYPHS, G, K, GROUND, STAR_Y, T, FONT, rng } from './scene.js';
+import { GLYPHS, G, K, GROUND, STAR_Y, T, FONT, rng, trunkHeight, TRUNK_H } from './scene.js';
 
 const TAU = Math.PI * 2;
 const PERIOD = 24;                       // seconds per turn
@@ -32,8 +32,13 @@ export class Engine {
     this.stride = 1;
     this.colorCache = new Map();
     this.glowCache = new Map();
-    this.grownBy = 0;
-    for (let i = 0; i < scene.n; i++) this.grownBy = Math.max(this.grownBy, scene.rise[i] + scene.dur[i]);
+    // After this moment nothing grows any more (wind and twinkle go on).
+    this.grownBy = T.star + 0.5;
+    for (let i = 0; i < scene.n; i++) {
+      const k = scene.kind[i];
+      if (k !== K.FOLIAGE && k !== K.BRANCH && k !== K.TRUNK) this.grownBy = Math.max(this.grownBy, scene.rise[i] + scene.dur[i]);
+    }
+    this.sway = new Float32Array(scene.bEmerge.length * 2);
     this.measure();
     this.setSeed(1);
   }
@@ -94,8 +99,8 @@ export class Engine {
     this.font = `700 ${(this.cw / 0.6).toFixed(2)}px "JetBrains Mono", ui-monospace, Menlo, monospace`;
     this.glowCache.clear();
     this.layoutHeading();
-    // The scene fills the rows below the heading and above the message.
-    const topRow = this.headRows + 2, bottomRow = this.rows - Math.max(4, Math.round(this.rows * 0.07));
+    // The scene fills the rows below the heading, leaving room for replay.
+    const topRow = this.headRows + 2, bottomRow = this.rows - Math.max(3, Math.round(this.rows * 0.04));
     const avail = bottomRow - topRow;
     const kH = avail / (this.ext.top + this.ext.bot);
     const kW = (this.cols / 2 - 2) / (this.ext.side * ASPECT);
@@ -189,31 +194,75 @@ export class Engine {
     const grown = t >= this.grownBy;
     const kx = k * ASPECT, half = C / 2;
 
-    // Projected positions are kept for shading.
-    if (!this.P || this.P.length !== s.n * 3) { this.P = new Float32Array(s.n * 3); this.F = new Float32Array(s.n); }
-    const P = this.P, F = this.F;
+    // Projected positions are kept for shading; Y holds how young each
+    // needle still is (young growth is a fresher, lighter green).
+    if (!this.P || this.P.length !== s.n * 3) {
+      this.P = new Float32Array(s.n * 3); this.F = new Float32Array(s.n); this.Y = new Float32Array(s.n);
+    }
+    const P = this.P, F = this.F, Y = this.Y;
     const reflect = [];
+    // Wind: each branch sways on its own phase; the tips move most.
+    const sway = this.sway, nbr = s.bEmerge.length;
+    for (let b = 0; b < nbr; b++) {
+      const ph = s.bPhase[b];
+      sway[b * 2] = Math.sin(1.05 * t + ph) * 0.7 + Math.sin(0.43 * t + ph * 1.7) * 0.3;
+      sway[b * 2 + 1] = Math.cos(0.83 * t + ph * 1.3);
+    }
+    const gust = 0.85 + 0.15 * Math.sin(0.21 * t);
+    const trunkH = trunkHeight(t);
+    const trunkThick = 0.35 + 0.65 * smooth((t - T.trunkFrom) / (T.mature - T.trunkFrom));
+    const trunkLean = 0.012 * Math.sin(0.6 * t);
+    // The star glides down from above and settles on the top.
+    const starDrop = (1 - smooth((t - T.starFrom) / (T.star - T.starFrom))) * 0.95;
 
     for (let i = 0; i < s.n; i++) {
       if (i < s.folEnd && this.stride > 1 && i % this.stride) continue;
-      let f = 1;
-      if (!grown) {
+      const kind = s.kind[i];
+      let x = s.x[i], y = s.y[i], z = s.z[i], f = 1, youth = 0;
+      if (kind === K.FOLIAGE || kind === K.BRANCH) {
+        const b = s.bid[i];
+        if (!grown) {
+          // How far this branch has grown (fast at first, then slowing).
+          const g = Math.min(1, Math.max(0, (t - s.bEmerge[b]) / s.bGrow[b]));
+          const p = 1 - (1 - g) * (1 - g);
+          const u = s.u[i];
+          f = smooth((p - u) / 0.05);
+          if (f > 0 && kind === K.FOLIAGE) {
+            // The side shoot grows out after the branch tip has passed.
+            const shoot = smooth((p - u) / 0.3);
+            f *= smooth((shoot - s.s[i]) / 0.1);
+          }
+          if (f < 0.02) { F[i] = 0; continue; }
+          y += s.dyd[i] * (1 - p) * 0.6;              // young branches droop less
+          youth = 1 - smooth((p - u) / 0.55);
+        }
+        const r = Math.hypot(x, z), a = 0.016 * gust * r * r * 1.6;
+        x += a * sway[b * 2]; z += a * 0.6 * sway[b * 2 + 1]; y += a * 0.25 * sway[b * 2 + 1];
+      } else if (kind === K.TRUNK) {
+        const hr = y - GROUND;
+        if (hr > trunkH) { F[i] = 0; continue; }
+        f = smooth((trunkH - hr) / 0.015 + 0.3);
+        youth = 1 - smooth((trunkH - hr) / 0.3);         // a green leader at the tip
+        x *= trunkThick; z *= trunkThick;
+        const lean = trunkLean * (hr / TRUNK_H) * (hr / TRUNK_H);
+        x += lean;
+      } else if (!grown) {
         f = smooth((t - s.rise[i]) / s.dur[i]);
         if (f < 0.02) { F[i] = 0; continue; }
+        if (f < 1) {
+          let sc = 1;
+          if (kind === K.ORNAMENT) sc = 0.55 + 0.45 * Math.max(0, backOut(f));
+          else if (kind === K.GIFT || kind === K.LIT) sc = f;
+          const px = s.px[i], py = s.py[i], pz = s.pz[i];
+          x = px + (x - px) * sc; y = py + (y - py) * sc; z = pz + (z - pz) * sc;
+        }
       }
-      F[i] = f;
-      const kind = s.kind[i];
-      let x = s.x[i], y = s.y[i], z = s.z[i];
-      if (f < 1) {
-        let sc = 1;
-        if (kind === K.FOLIAGE) sc = 0.35 + 0.65 * f;
-        else if (kind === K.ORNAMENT || kind === K.STAR) sc = Math.max(0, backOut(f));
-        else if (kind === K.GIFT || kind === K.LIT) sc = f;
-        const px = s.px[i], py = s.py[i], pz = s.pz[i], m = (1 - f) * (1 - f);
-        x = px + (x - px) * sc + s.sx[i] * m;
-        y = py + (y - py) * sc + s.sy[i] * m;
-        z = pz + (z - pz) * sc + s.sz[i] * m;
+      if (kind === K.STAR) y += starDrop;
+      else if (kind === K.ORNAMENT || kind === K.LIGHT || kind === K.GARLAND) {
+        const r = Math.hypot(x, z), a = 0.006 * gust * r * r;   // decorations move with the boughs
+        x += a * Math.sin(1.05 * t + y * 3); z += a * 0.6 * Math.cos(0.83 * t + y * 3);
       }
+      F[i] = f; Y[i] = youth;
       let xr, zr;
       if (kind === K.STAR) { xr = x; zr = z; }                 // always faces the viewer
       else { xr = x * c + z * sn; zr = -x * sn + z * c; }
@@ -259,6 +308,29 @@ export class Engine {
       const b = (near ? 0.95 : 0.55 + 0.3 * f.big) * fade;
       if (b < 0.05) continue;
       pushExtra(x, y, z, 0.86 * b, 0.9 * b, b, near || f.big > 0.75 ? G['*'] : f.big > 0.4 ? G['.'] : G["'"], false);
+    }
+    // The seed: a small golden-brown seed drifts down and settles in the snow.
+    if (t > T.seedFrom && t < T.sprout + 1.2) {
+      const q = Math.min(1, (t - T.seedFrom) / (T.seedLand - T.seedFrom));
+      const fall = q * q;                                 // accelerates as it falls
+      const bounce = q >= 1 ? Math.max(0, Math.sin((t - T.seedLand) * 9) * 0.02 * Math.exp(-(t - T.seedLand) * 5)) : 0;
+      const sy = 1.25 + (GROUND + 0.02 - 1.25) * fall + bounce;
+      const sxw = 0.12 * (1 - fall) * Math.sin(t * 3);
+      const fade = 1 - smooth((t - T.sprout - 0.2) / 0.9);
+      const xr = sxw * c, zr = -sxw * sn;
+      pushExtra(xr, sy, zr, 0.95 * fade, 0.7 * fade, 0.35 * fade, G['o'], q < 1);
+      if (q < 1) pushExtra(xr, sy + 0.035, zr, 0.5, 0.4, 0.25, G["'"], false);   // a little trail
+    }
+    // The sprout's two seed leaves, open at the top of the young shoot.
+    if (t > T.sprout && trunkH < 0.35) {
+      const open = smooth((t - T.sprout) / 0.8) * (1 - smooth((trunkH - 0.18) / 0.17));
+      const top = GROUND + Math.max(trunkH, 0.02);
+      for (let j = 0; j < 14; j++) {
+        const side = j % 2 ? 1 : -1, u = (j >> 1) / 6;
+        const lx = side * u * 0.07 * open, ly = top + 0.03 * Math.sin(u * Math.PI) * open + u * 0.015;
+        const xr = lx * c, zr = -lx * sn;
+        pushExtra(xr, ly, zr, 0.45 * open, 0.95 * open, 0.4 * open, u > 0.5 ? G['*'] : G['+'], false);
+      }
     }
     const bt = t - T.star;
     if (bt > 0 && bt < 2.6) {
@@ -355,7 +427,14 @@ export class Engine {
                               zbuf[cell - 1] ?? Infinity, zbuf[cell + 1] ?? Infinity);
           if (depth - nb > 0.08) edge = 0.55;
           let shade = (0.5 + 0.75 * diff) * cue * edge;
-          r = s.r[i] * shade; g = s.g[i] * shade; b = s.b[i] * shade;
+          let cr = s.r[i], cg = s.g[i], cb = s.b[i];
+          const yo = this.Y[i];
+          if (yo > 0 && (kind === K.FOLIAGE || kind === K.TRUNK)) {
+            // fresh spring green on new growth
+            cr += (0.42 - cr) * yo; cg += (0.92 - cg) * yo; cb += (0.34 - cb) * yo;
+          }
+          r = cr * shade; g = cg * shade; b = cb * shade;
+          if (kind === K.ORNAMENT && f < 1) { const fl = (1 - f) * 0.9; r += fl; g += fl; b += fl; }
           // Night air: a cool blue tint in the shadows.
           b += 0.05 * (1 - diff);
           const lum = Math.max(r, g, b);
