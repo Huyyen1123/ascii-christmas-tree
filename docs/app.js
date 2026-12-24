@@ -36,7 +36,7 @@ function loop(now) {
 
 async function main() {
   try { await document.fonts.load('700 16px "JetBrains Mono"'); } catch (e) {}
-  const scene = buildScene({ density: window.innerWidth < 700 ? 1300 : 1800 });
+  const scene = buildScene({ density: window.innerWidth < 700 ? 520 : 680 });
   engine = new Engine(canvas, scene);
   size();
   window.addEventListener('resize', size);

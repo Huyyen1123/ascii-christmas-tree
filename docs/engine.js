@@ -4,12 +4,14 @@
 // character. Glow, reflections in the snow, falling snow, the star's particle
 // burst and the heading are all made of characters too.
 
-import { GLYPHS, G, K, GROUND, STAR_Y, T, FONT, rng, trunkHeight, TRUNK_H } from './scene.js';
+import { GLYPHS, G, K, GROUND, STAR_Y, T, FONT, rng, trunkHeight, TRUNK_H, giftDrop, GIFT_FALL } from './scene.js';
+import { buildSanta, santaPose, santaActive, dropPoint, PART } from './santa.js';
 
 const TAU = Math.PI * 2;
 const PERIOD = 24;                       // seconds per turn
-const TILT = 9 * Math.PI / 180;
-const D = 3.4;                           // camera distance
+const TILT = 6 * Math.PI / 180;
+const D = 5.0;                           // camera distance
+const SANTA_SCALE = 1.0;
 const ASPECT = 2.0;                      // a cell is twice as tall as it is wide
 const L = norm([-0.45, 0.65, -0.62]);    // moonlight: upper left, in front
 const HV = norm([L[0], L[1], L[2] - 1]); // half vector for highlights
@@ -39,6 +41,31 @@ export class Engine {
       if (k !== K.FOLIAGE && k !== K.BRANCH && k !== K.TRUNK) this.grownBy = Math.max(this.grownBy, scene.rise[i] + scene.dur[i]);
     }
     this.sway = new Float32Array(scene.bEmerge.length * 2);
+    this.bp = new Float32Array(scene.bEmerge.length);
+    this.wa = new Float32Array(scene.n);
+    for (let i = 0; i < scene.n; i++) {
+      const r2 = scene.x[i] * scene.x[i] + scene.z[i] * scene.z[i], kd = scene.kind[i];
+      this.wa[i] = kd === K.FOLIAGE || kd === K.BRANCH ? 0.0256 * r2 :
+                   kd === K.ORNAMENT || kd === K.LIGHT || kd === K.GARLAND ? 0.006 * r2 : 0;
+    }
+    this.bLen = Float32Array.from(scene.bLen || []);
+    // Santa, his sleigh and team.
+    this.a = buildSanta();
+    this.AN = new Float32Array(this.a.n * 3);            // view-space normals
+    // Each present falls from where Santa dropped it to its place in the snow.
+    // The drop point is turned into tree space at the moment it is dropped.
+    const nGifts = 1 + Math.max(...Array.from(scene.bid).filter((b, i) => scene.kind[i] === K.GIFT));
+    this.giftOff = new Float32Array(nGifts * 3);
+    const base = new Array(nGifts);
+    for (let i = 0; i < scene.n; i++) if (scene.kind[i] === K.GIFT && !base[scene.bid[i]]) base[scene.bid[i]] = [scene.px[i], scene.py[i], scene.pz[i]];
+    for (let g = 0; g < nGifts; g++) {
+      const td = giftDrop(g), [vx, vy, vz] = dropPoint(g);
+      const a = TAU * td / PERIOD + 0.35, c = Math.cos(a), sn = Math.sin(a);
+      const tx = vx * c - vz * sn, tz = vx * sn + vz * c;     // undo the camera's turn
+      this.giftOff[g * 3] = tx - base[g][0]; this.giftOff[g * 3 + 1] = vy - base[g][1]; this.giftOff[g * 3 + 2] = tz - base[g][2];
+      this.grownBy = Math.max(this.grownBy, td + GIFT_FALL);
+    }
+    this.grownBy = Math.max(this.grownBy, T.star + 0.6);
     this.measure();
     this.setSeed(1);
   }
@@ -106,6 +133,11 @@ export class Engine {
     const kW = (this.cols / 2 - 2) / (this.ext.side * ASPECT);
     this.k = Math.min(kH, kW);
     this.cy = topRow + this.ext.top * this.k + (avail - (this.ext.top + this.ext.bot) * this.k) / 2;
+    {
+      const ct = Math.cos(TILT), st = Math.sin(TILT);
+      const y2 = ct * GROUND, p = D / (-st * GROUND + D);
+      this.groundRow = this.cy - y2 * p * this.k;
+    }
     const n = this.cols * this.rows;
     this.zbuf = new Float32Array(n);
     this.win = new Int32Array(n);
@@ -186,8 +218,23 @@ export class Engine {
 
   // ------------------------------------------------------------------
   render(t) {
-    const s = this.s, C = this.cols, Rw = this.rows, k = this.k, cy = this.cy;
+    const s = this.s, C = this.cols, Rw = this.rows;
     const zbuf = this.zbuf, win = this.win, refl = this.refl;
+    // Per-branch growth (fast at first, then slowing) and how far the tree
+    // reaches so far, for the camera's pull-back.
+    const nbr = s.bEmerge.length, bp = this.bp;
+    let reachNow = 0.05;
+    for (let b = 0; b < nbr; b++) {
+      const g = Math.min(1, Math.max(0, (t - s.bEmerge[b]) / s.bGrow[b]));
+      bp[b] = 1 - (1 - g) * (1 - g);
+      reachNow = Math.max(reachNow, bp[b] * this.bLen[b]);
+    }
+    // The camera starts close on the seed and pulls back as the tree grows,
+    // keeping the ground where it will be once the tree is full grown.
+    const hNow = trunkHeight(t) / TRUNK_H;
+    const zoom = Math.max(1, Math.min(1 + 1.6 * Math.pow(1 - hNow, 1.3), this.ext.side / (reachNow * 1.2)));
+    const anchor = this.groundRow;
+    const k = this.k * zoom, cy = anchor + (this.cy - anchor) * zoom;
     zbuf.fill(Infinity); win.fill(-1); refl.fill(0);
     const ang = TAU * t / PERIOD + 0.35;
     const c = Math.cos(ang), sn = Math.sin(ang), ct = Math.cos(TILT), st = Math.sin(TILT);
@@ -196,13 +243,13 @@ export class Engine {
 
     // Projected positions are kept for shading; Y holds how young each
     // needle still is (young growth is a fresher, lighter green).
-    if (!this.P || this.P.length !== s.n * 3) {
-      this.P = new Float32Array(s.n * 3); this.F = new Float32Array(s.n); this.Y = new Float32Array(s.n);
+    if (!this.F || this.F.length !== s.n) {
+      this.P = true; this.F = new Float32Array(s.n); this.Y = new Float32Array(s.n);
     }
-    const P = this.P, F = this.F, Y = this.Y;
+    const F = this.F, Y = this.Y;
     const reflect = [];
     // Wind: each branch sways on its own phase; the tips move most.
-    const sway = this.sway, nbr = s.bEmerge.length;
+    const sway = this.sway;
     for (let b = 0; b < nbr; b++) {
       const ph = s.bPhase[b];
       sway[b * 2] = Math.sin(1.05 * t + ph) * 0.7 + Math.sin(0.43 * t + ph * 1.7) * 0.3;
@@ -212,69 +259,105 @@ export class Engine {
     const trunkH = trunkHeight(t);
     const trunkThick = 0.35 + 0.65 * smooth((t - T.trunkFrom) / (T.mature - T.trunkFrom));
     const trunkLean = 0.012 * Math.sin(0.6 * t);
-    // The star glides down from above and settles on the top.
-    const starDrop = (1 - smooth((t - T.starFrom) / (T.star - T.starFrom))) * 0.95;
+    // The star rides with Santa on his last lap (held up, a little smaller),
+    // then he lets it go and it glides onto the top of the tree.
+    let starDX = 0, starDY = 0, starDZ = 0, starSc = 1;
+    if (t < T.star) {
+      const carry = tt => { const p = santaPose(tt); return [p.x, p.y + 0.42 - STAR_Y, p.z]; };
+      if (t < T.starRelease) { [starDX, starDY, starDZ] = carry(t); starSc = 0.55; }
+      else {
+        const q = smooth((t - T.starRelease) / (T.star - T.starRelease)), [cx0, cy0, cz0] = carry(T.starRelease);
+        starDX = cx0 * (1 - q); starDY = cy0 * (1 - q) + 0.12 * Math.sin(Math.PI * q); starDZ = cz0 * (1 - q);
+        starSc = 0.55 + 0.45 * q;
+      }
+    }
 
-    for (let i = 0; i < s.n; i++) {
-      if (i < s.folEnd && this.stride > 1 && i % this.stride) continue;
-      const kind = s.kind[i];
-      let x = s.x[i], y = s.y[i], z = s.z[i], f = 1, youth = 0;
-      if (kind === K.FOLIAGE || kind === K.BRANCH) {
-        const b = s.bid[i];
+    // Needles and branch spines: the hot loop, kept lean (local arrays, wind
+    // strength precomputed per point). With a stride > 1 on slow devices it
+    // draws every second or third needle.
+    {
+      const X = s.x, Yp = s.y, Z = s.z, BID = s.bid, U = s.u, SS = s.s, DYD = s.dyd, KD = s.kind, WA = this.wa;
+      const folEnd = s.folEnd, stride = this.stride, FOL = K.FOLIAGE;
+      for (let i = 0; i < folEnd; i += stride) {
+        const b = BID[i];
+        let x = X[i], y = Yp[i], z = Z[i], f = 1, youth = 0;
         if (!grown) {
-          // How far this branch has grown (fast at first, then slowing).
-          const g = Math.min(1, Math.max(0, (t - s.bEmerge[b]) / s.bGrow[b]));
-          const p = 1 - (1 - g) * (1 - g);
-          const u = s.u[i];
-          f = smooth((p - u) / 0.05);
-          if (f > 0 && kind === K.FOLIAGE) {
+          const p = bp[b], d = p - U[i];
+          if (d <= 0) continue;
+          f = d >= 0.05 ? 1 : smooth(d / 0.05);
+          if (KD[i] === FOL) {
             // The side shoot grows out after the branch tip has passed.
-            const shoot = smooth((p - u) / 0.3);
-            f *= smooth((shoot - s.s[i]) / 0.1);
+            const shoot = d >= 0.3 ? 1 : smooth(d / 0.3), e = (shoot - SS[i]) / 0.1;
+            if (e <= 0) continue;
+            if (e < 1) f *= e * e * (3 - 2 * e);
           }
-          if (f < 0.02) { F[i] = 0; continue; }
-          y += s.dyd[i] * (1 - p) * 0.6;              // young branches droop less
-          youth = 1 - smooth((p - u) / 0.55);
+          if (f < 0.02) continue;
+          y += DYD[i] * (1 - p) * 0.6;              // young branches droop less
+          youth = d >= 0.55 ? 0 : 1 - smooth(d / 0.55);
         }
-        const r = Math.hypot(x, z), a = 0.016 * gust * r * r * 1.6;
-        x += a * sway[b * 2]; z += a * 0.6 * sway[b * 2 + 1]; y += a * 0.25 * sway[b * 2 + 1];
-      } else if (kind === K.TRUNK) {
+        const a = WA[i] * gust, b2 = b << 1, w1 = sway[b2 + 1];
+        x += a * sway[b2]; z += a * 0.6 * w1; y += a * 0.25 * w1;
+        const xr = x * c + z * sn, zr = -x * sn + z * c;
+        const y2 = ct * y + st * zr, depth = -st * y + ct * zr + D;
+        const pp = D / depth;
+        const sx = (half + xr * pp * kx) | 0, sy = (cy - y2 * pp * k) | 0;
+        if (sx < 0 || sx >= C || sy < 0 || sy >= Rw) continue;
+        const cell = sy * C + sx;
+        if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = i; F[i] = f; Y[i] = youth; }
+      }
+    }
+
+    // Everything else on the tree: trunk, ground, garland, ornaments,
+    // lights, the star and the presents.
+    const X = s.x, Yp = s.y, Z = s.z, KD = s.kind, RISE = s.rise, DUR = s.dur, WA = this.wa;
+    for (let i = s.folEnd; i < s.n; i++) {
+      const kind = KD[i];
+      let x = X[i], y = Yp[i], z = Z[i], f = 1, youth = 0;
+      if (kind === K.TRUNK) {
         const hr = y - GROUND;
-        if (hr > trunkH) { F[i] = 0; continue; }
+        if (hr > trunkH) continue;
         f = smooth((trunkH - hr) / 0.015 + 0.3);
         youth = 1 - smooth((trunkH - hr) / 0.3);         // a green leader at the tip
         x *= trunkThick; z *= trunkThick;
-        const lean = trunkLean * (hr / TRUNK_H) * (hr / TRUNK_H);
-        x += lean;
+        x += trunkLean * (hr / TRUNK_H) * (hr / TRUNK_H);
       } else if (!grown) {
-        f = smooth((t - s.rise[i]) / s.dur[i]);
-        if (f < 0.02) { F[i] = 0; continue; }
+        f = smooth((t - RISE[i]) / DUR[i]);
+        if (f < 0.02) continue;
         if (f < 1) {
           let sc = 1;
           if (kind === K.ORNAMENT) sc = 0.55 + 0.45 * Math.max(0, backOut(f));
-          else if (kind === K.GIFT || kind === K.LIT) sc = f;
-          const px = s.px[i], py = s.py[i], pz = s.pz[i];
-          x = px + (x - px) * sc; y = py + (y - py) * sc; z = pz + (z - pz) * sc;
+          else if (kind === K.LIT) sc = f;
+          if (sc !== 1) {
+            const px = s.px[i], py = s.py[i], pz = s.pz[i];
+            x = px + (x - px) * sc; y = py + (y - py) * sc; z = pz + (z - pz) * sc;
+          }
         }
       }
-      if (kind === K.STAR) y += starDrop;
-      else if (kind === K.ORNAMENT || kind === K.LIGHT || kind === K.GARLAND) {
-        const r = Math.hypot(x, z), a = 0.006 * gust * r * r;   // decorations move with the boughs
+      if (kind === K.STAR) {
+        if (t < RISE[i]) continue;
+        x = x * starSc + starDX; y = STAR_Y + (y - STAR_Y) * starSc + starDY; z = z * starSc + starDZ;
+      } else if (kind === K.GIFT && t < RISE[i] + GIFT_FALL) {
+        if (t < RISE[i]) continue;
+        // Floating down: slow to start, gentle at the end, a little sway.
+        const g3 = s.bid[i] * 3, q = smooth((t - RISE[i]) / GIFT_FALL), m = 1 - q;
+        x += this.giftOff[g3] * m + 0.03 * Math.sin(6 * t + g3) * m;
+        y += this.giftOff[g3 + 1] * m;
+        z += this.giftOff[g3 + 2] * m;
+      } else if (kind === K.ORNAMENT || kind === K.LIGHT || kind === K.GARLAND) {
+        const a = WA[i] * gust;                         // decorations move with the boughs
         x += a * Math.sin(1.05 * t + y * 3); z += a * 0.6 * Math.cos(0.83 * t + y * 3);
       }
-      F[i] = f; Y[i] = youth;
       let xr, zr;
       if (kind === K.STAR) { xr = x; zr = z; }                 // always faces the viewer
       else { xr = x * c + z * sn; zr = -x * sn + z * c; }
-      const y2 = ct * y + st * zr, z2 = -st * y + ct * zr;
-      const depth = z2 + D;
+      const y2 = ct * y + st * zr, depth = -st * y + ct * zr + D;
       if (depth < 0.2) continue;
       const p = D / depth;
       const sx = (half + xr * p * kx) | 0, sy = (cy - y2 * p * k) | 0;
-      if (sx < 0 || sx >= C || sy < 0 || sy >= Rw) continue;
-      const cell = sy * C + sx;
-      if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = i; }
-      P[i * 3] = xr; P[i * 3 + 1] = y2; P[i * 3 + 2] = depth;
+      if (sx >= 0 && sx < C && sy >= 0 && sy < Rw) {
+        const cell = sy * C + sx;
+        if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = i; F[i] = f; Y[i] = youth; }
+      }
       // Lights, the star and the garland are mirrored in the snow.
       if ((kind === K.LIGHT || kind === K.STAR || (kind === K.GARLAND && (i & 3) === 0)) && f > 0.5) {
         const yr = 2 * GROUND - y;
@@ -332,6 +415,65 @@ export class Engine {
         pushExtra(xr, ly, zr, 0.45 * open, 0.95 * open, 0.4 * open, u > 0.5 ? G['*'] : G['+'], false);
       }
     }
+    // Santa, the sleigh and the reindeer: animate each part, then place the
+    // team on its flight path. They share the depth buffer with the tree, so
+    // the tree hides them when they pass behind it.
+    if (santaActive(t)) {
+      const a = this.a, AN = this.AN, pose = santaPose(t);
+      const cyw = Math.cos(pose.yaw), syw = Math.sin(pose.yaw);
+      const cb = Math.cos(pose.bank), sb = Math.sin(pose.bank);
+      const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch);
+      const wave = -(0.55 + 0.4 * Math.sin(7 * t));          // arm raised, waving
+      const cw2 = Math.cos(wave), sw2 = Math.sin(wave);
+      const S = SANTA_SCALE;
+      this.santaAt = s.n;
+      for (let j = 0; j < a.n; j++) {
+        let x = a.x[j], y = a.y[j], z = a.z[j], nx = a.nx[j], ny = a.ny[j], nz = a.nz[j];
+        const part = a.part[j];
+        if (part === PART.ARM) {
+          const px = a.px[j], py = a.py[j], pz = a.pz[j];
+          const ry = y - py, rz = z - pz;
+          y = py + ry * cw2 - rz * sw2; z = pz + ry * sw2 + rz * cw2;
+          const ny2 = ny * cw2 - nz * sw2; nz = ny * sw2 + nz * cw2; ny = ny2;
+        } else if (part === PART.LEG) {
+          const al = 0.65 * Math.sin(10 * t + a.ph[j]), ca = Math.cos(al), sa = Math.sin(al);
+          const px = a.px[j], py = a.py[j];
+          const rx = x - px, ry = y - py;
+          x = px + rx * ca - ry * sa; y = py + rx * sa + ry * ca;
+          const nx2 = nx * ca - ny * sa; ny = nx * sa + ny * ca; nx = nx2;
+        }
+        if (part === PART.LEG || part === PART.DEER) y += 0.012 * Math.sin(10 * t + a.bp[j]);
+        // pitch (about z), bank (about x), then yaw (about y)
+        let x1 = x * cp - y * sp, y1 = x * sp + y * cp, z1 = z;
+        let y2b = y1 * cb - z1 * sb, z2b = y1 * sb + z1 * cb;
+        const xv = (x1 * cyw + z2b * syw) * S + pose.x, yv = y2b * S + pose.y, zv = (-x1 * syw + z2b * cyw) * S + pose.z;
+        let mx = nx * cp - ny * sp, my = nx * sp + ny * cp, mz = nz;
+        const my2 = my * cb - mz * sb; mz = my * sb + mz * cb; my = my2;
+        AN[j * 3] = mx * cyw + mz * syw; AN[j * 3 + 1] = my; AN[j * 3 + 2] = -mx * syw + mz * cyw;
+        const yy = ct * yv + st * zv, depth = -st * yv + ct * zv + D;
+        if (depth < 0.3) continue;
+        const pz2 = D / depth;
+        const sx = (half + xv * pz2 * kx) | 0, sy = (cy - yy * pz2 * k) | 0;
+        if (sx < 0 || sx >= C || sy < 0 || sy >= Rw) continue;
+        const cell = sy * C + sx;
+        if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = s.n + j; }
+      }
+      // A trail of golden sparkles left in the air behind the sleigh.
+      const rate = 70, life = 1.6;
+      for (let m = Math.floor(t * rate); m > (t - life) * rate; m--) {
+        const te = m / rate;
+        if (!santaActive(te)) continue;
+        const age = t - te, pe = santaPose(te);
+        const h1 = Math.sin(m * 12.9898) * 43758.5453, h2 = Math.sin(m * 78.233) * 12543.123, h3 = Math.sin(m * 37.719) * 24634.6345;
+        const jx = (h1 - Math.floor(h1)) - 0.5, jy = (h2 - Math.floor(h2)) - 0.5, jz = (h3 - Math.floor(h3)) - 0.5;
+        const x = pe.x - pe.fx * 0.2 + jx * (0.04 + 0.12 * age), y = pe.y + 0.06 + jy * (0.04 + 0.1 * age) - 0.05 * age;
+        const z = pe.z - pe.fz * 0.2 + jz * (0.04 + 0.12 * age);
+        const fade = 1 - age / life, tw = 0.6 + 0.4 * Math.sin(m * 1.7 + t * 9);
+        const br = fade * tw;
+        if (br < 0.08) continue;
+        pushExtra(x, y, z, br, 0.8 * br, 0.38 * br, br > 0.65 ? G['*'] : br > 0.35 ? G['+'] : G['.'], br > 0.55);
+      }
+    }
     const bt = t - T.star;
     if (bt > 0 && bt < 2.6) {
       for (const p of this.burst) {
@@ -387,6 +529,18 @@ export class Engine {
         const e = extra[-2 - w];
         r = e.r; g = e.g; b = e.b; glyph = e.ch;
         if (e.glow) glow = 0.8;
+      } else if (w >= s.n) {
+        // Santa and the team: lit like the presents, by the moon.
+        const j = w - s.n, a = this.a, AN = this.AN;
+        let nx = AN[j * 3], ny = AN[j * 3 + 1], nz = AN[j * 3 + 2];
+        const ny2 = ct * ny + st * nz; nz = -st * ny + ct * nz; ny = ny2;
+        if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; }
+        const diff = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+        const sp = Math.pow(Math.max(0, nx * HV[0] + ny * HV[1] + nz * HV[2]), 20);
+        const shade = 0.52 + 0.7 * diff;
+        r = a.r[j] * shade + 0.25 * sp; g = a.g[j] * shade + 0.25 * sp; b = a.b[j] * shade + 0.25 * sp + 0.04 * (1 - diff);
+        glyph = a.ch[j];
+        if (Math.max(r, g, b) < 0.2) glyph = DIM[glyph];
       } else {
         const i = w, kind = s.kind[i], f = F[i];
         if (kind === K.LIGHT || kind === K.STAR || kind === K.GARLAND) {

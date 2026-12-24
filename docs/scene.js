@@ -6,7 +6,7 @@
 // World space: the tree stands on the Y axis, ground at y = -0.93, star near
 // y = 1.1. The camera looks along +Z, so the front of the scene is -Z.
 
-export const GLYPHS = " .:+x*#@o%-|/\\'O";
+export const GLYPHS = " .:+x*#@o%-|/\\'O=~^()";
 export const G = Object.fromEntries([...GLYPHS].map((c, i) => [c, i]));
 
 // How each point is drawn.
@@ -35,10 +35,19 @@ export const T = {
   garlandFrom: 13.4, garlandTo: 15.6,
   lightsFrom: 13.8, lightsTo: 15.8,
   ornamentsFrom: 14.8, ornamentsTo: 16.4,
-  giftsFrom: 15.6, giftsTo: 16.8,
-  starFrom: 16.6, star: 18.4,      // the star descends and lands
-  heading: 19.2,                   // MERRY CHRISTMAS, letter by letter
+  santaIn: 13.6,                   // Santa's sleigh enters from the left
+  orbit: 15.8,                     // ...and starts circling the tree
+  lap: 5.6,                        // seconds per lap
+  // Two laps dropping presents, a final lap bringing the star; the star is
+  // set on the top as the final lap ends, then Santa flies off.
+  starRelease: 15.8 + 5.6 * 2 + 5.6 * 0.86,
+  star: 15.8 + 5.6 * 2 + 5.6 * 0.86 + 1.0,
+  exit: 15.8 + 5.6 * 3,
+  heading: 15.8 + 5.6 * 3 + 1.0,   // MERRY CHRISTMAS, letter by letter
 };
+export const GIFT_FALL = 1.6;      // seconds a present takes to float down
+export const giftDrop = k => T.orbit + 0.5 + k * 1.05;   // when Santa drops present k
+
 
 // Height of the trunk above the ground at time t: a gentle start, steady
 // climb, and a slow finish, like a time-lapse of a growing tree.
@@ -108,7 +117,7 @@ class Builder {
 
 // ---------------------------------------------------------------------------
 // The tree: whorls of drooping branch sprays climbing the trunk.
-const Y_LOW = -0.50, Y_TOP = 0.98, BASE_R = 0.86, WHORLS = 34;
+const Y_LOW = -0.52, Y_TOP = 0.98, BASE_R = 1.02, WHORLS = 36;
 const reach = hn => BASE_R * (1 - hn) + 0.03;
 
 function foliage(B, R, density, branches) {
@@ -121,7 +130,7 @@ function foliage(B, R, density, branches) {
   for (let w = 0; w < WHORLS; w++) {
     const hn = w / (WHORLS - 1);
     const y0 = Y_LOW + (Y_TOP - 0.05 - Y_LOW) * hn;
-    const nb = 9 + Math.floor(8 * (1 - hn));
+    const nb = 10 + Math.floor(9 * (1 - hn));
     const off = w * golden + R.range(0, 0.4);
     const whorlLen = R.range(0.93, 1.06);
     const tier = (hn * 7) % 1;                    // seven visible layers
@@ -155,7 +164,7 @@ function foliage(B, R, density, branches) {
         const uk = Math.min(0.97, (k + 0.5) / M * 0.94 + R.normal() * 0.015);
         const [ax, ay, az] = spine(uk);
         const side = k % 2 ? 1 : -1;
-        const len = L * 0.36 * Math.sin(Math.PI * (0.12 + 0.88 * uk)) * R.range(0.8, 1.2);
+        const len = L * 0.42 * Math.sin(Math.PI * (0.12 + 0.88 * uk)) * R.range(0.8, 1.2);
         // shoot direction: forward along the branch and out to one side
         const fx = c, fz = s, sx = -s * side, sz = c * side;
         const dx = fx * 0.5 + sx * 0.86, dz = fz * 0.5 + sz * 0.86;
@@ -221,11 +230,11 @@ function trunk(B, R) {
 
 function ground(B, R) {
   // A wide snowy plane: denser near the tree, a soft mound round the trunk.
-  for (let i = 0; i < 4600; i++) {
-    const r = 1.35 * Math.pow(R(), 0.9), th = R() * TAU;
+  for (let i = 0; i < 6000; i++) {
+    const r = 1.6 * Math.pow(R(), 0.9), th = R() * TAU;
     const q = Math.min(1, r / 1.25);
     const y = GROUND + 0.06 * Math.max(0, 1 - q * q) + R.normal() * 0.004;
-    const k = R.range(0.45, 1) * (1 - 0.6 * Math.pow(r / 1.35, 1.5));   // fades into the night
+    const k = R.range(0.45, 1) * (1 - 0.6 * Math.pow(r / 1.6, 1.5));   // fades into the night
     B.add({ x: r * Math.cos(th), y, z: r * Math.sin(th), nx: Math.cos(th) * 0.25 * (1 - q), ny: 1, nz: Math.sin(th) * 0.25 * (1 - q),
       r: 0.78 * k, g: 0.85 * k, b: 1.0 * k, ch: R.pick([G['.'], G[':'], G['.'], G["'"]]), kind: K.GROUND,
       rise: -1, dur: 0.5, tw: R() < 0.04 ? 1 : 0, tph: R() * TAU });
@@ -312,7 +321,7 @@ function star(B, R) {
     const heart = Math.max(0, 1 - d / 0.05);
     B.add({ x: qx, y: STAR_Y + qy, z: R.normal() * 0.003, nx: 0, ny: 0, nz: -1,
       r: bright, g: (0.74 + 0.23 * heart) * bright, b: (0.2 + 0.62 * heart) * bright, ch: glyph, kind: K.STAR,
-      rise: T.starFrom, dur: 0.5, px: 0, py: STAR_Y, pz: 0,
+      rise: T.starRelease - 5.6 * 0.86, dur: 0.6, px: 0, py: STAR_Y, pz: 0,
       tw: R.range(1.5, 4), tph: R() * TAU });
   };
   const ro = 0.165, ri = 0.066, vx = [], vy = [];
@@ -343,16 +352,16 @@ const RED = [0.80, 0.08, 0.12], GOLD = [0.98, 0.76, 0.28], IVORY = [0.94, 0.92, 
       ICE = [0.55, 0.78, 0.98], PINK = [0.96, 0.50, 0.68], PINE = [0.10, 0.45, 0.24], SILVER = [0.86, 0.9, 0.96];
 const GIFTS = [
   // angle round the tree (0 = front at the start), distance, w, h, d, box, ribbon, turn
-  [0.0, 1.00, 0.22, 0.22, 0.19, RED, GOLD, 0.0],
-  [0.6, 1.03, 0.16, 0.14, 0.16, IVORY, RED, 0.4],
-  [-0.55, 1.03, 0.15, 0.12, 0.15, ICE, SILVER, -0.3],
-  [1.2, 0.99, 0.13, 0.11, 0.13, PINK, GOLD, 0.9],
-  [-1.15, 0.99, 0.16, 0.17, 0.15, PINE, GOLD, -0.7],
-  [1.95, 0.99, 0.17, 0.13, 0.16, GOLD, RED, 0.2],
-  [-1.95, 1.01, 0.15, 0.16, 0.15, RED, GOLD, 0.6],
-  [2.6, 1.01, 0.18, 0.14, 0.17, ICE, SILVER, -0.2],
-  [-2.6, 0.99, 0.13, 0.10, 0.13, PINK, GOLD, 1.1],
-  [3.14, 0.97, 0.17, 0.18, 0.16, IVORY, RED, 0.3],
+  [0.0, 1.16, 0.22, 0.22, 0.19, RED, GOLD, 0.0],
+  [0.6, 1.2, 0.16, 0.14, 0.16, IVORY, RED, 0.4],
+  [-0.55, 1.2, 0.15, 0.12, 0.15, ICE, SILVER, -0.3],
+  [1.2, 1.15, 0.13, 0.11, 0.13, PINK, GOLD, 0.9],
+  [-1.15, 1.15, 0.16, 0.17, 0.15, PINE, GOLD, -0.7],
+  [1.95, 1.15, 0.17, 0.13, 0.16, GOLD, RED, 0.2],
+  [-1.95, 1.18, 0.15, 0.16, 0.15, RED, GOLD, 0.6],
+  [2.6, 1.18, 0.18, 0.14, 0.17, ICE, SILVER, -0.2],
+  [-2.6, 1.15, 0.13, 0.10, 0.13, PINK, GOLD, 1.1],
+  [3.14, 1.14, 0.17, 0.18, 0.16, IVORY, RED, 0.3],
 ];
 
 function gifts(B, R) {
@@ -361,12 +370,12 @@ function gifts(B, R) {
     const bx = dist * Math.cos(a), bz = dist * Math.sin(a), by = GROUND + 0.03;
     const rot = turn + a, c = Math.cos(rot), s = Math.sin(rot);
     const place = (lx, ly, lz, nx, ny, nz, col, ch) => {
-      const rise = T.giftsFrom + 0.14 * k;
+      const rise = giftDrop(k);
       const kk = R.range(0.86, 1);
       B.add({ x: bx + lx * c + lz * s, y: by + ly, z: bz - lx * s + lz * c,
         nx: nx * c + nz * s, ny, nz: -nx * s + nz * c,
-        r: col[0] * kk, g: col[1] * kk, b: col[2] * kk, ch, kind: K.GIFT, rise, dur: 0.6,
-        px: bx, py: by, pz: bz });
+        r: col[0] * kk, g: col[1] * kk, b: col[2] * kk, ch, kind: K.GIFT, rise, dur: 0.25,
+        px: bx, py: by, pz: bz, bid: k });
     };
     const n = Math.floor(12000 * (w * h + h * d + w * d)) + 200;
     for (let i = 0; i < n; i++) {
@@ -407,6 +416,7 @@ export function buildScene({ seed = 7, density = 1800 } = {}) {
   scene.bEmerge = Float32Array.from(branches, b => b.emerge);
   scene.bGrow = Float32Array.from(branches, b => b.grow);
   scene.bPhase = Float32Array.from(branches, b => b.phase);
+  scene.bLen = Float32Array.from(branches, b => b.len);
   return scene;
 }
 
