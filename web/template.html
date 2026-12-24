@@ -1,0 +1,181 @@
+<title>Merry Christmas</title>
+<link rel="icon" href="favicon.ico">
+<script>
+  // Vercel Web Analytics, loaded as a script (the page has no build step).
+  // Only on Vercel, where the script lives.
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+  if (location.hostname.endsWith('.vercel.app')) {
+    const va = document.createElement('script');
+    va.defer = true; va.src = '/_vercel/insights/script.js';
+    document.head.appendChild(va);
+  }
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+  /* One terminal window, centred on pure black: the tree is the whole page. */
+  :root {
+    --bg: #000000;
+    --panel: #0c0c0e;
+    --line: #26262c;
+    --muted: #8d8d98;
+    --red: #ff4d5e;         /* Replay button */
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: #e6e6ea;
+    font-family: var(--mono);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding-block: 20px 28px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
+  }
+  .term {
+    /* as wide as fits, but never taller than the screen (the canvas is
+       ~1.35x as tall as wide, plus the title bar, button and padding) */
+    width: min(100%, 760px, calc((100vh - 130px) * 0.74));
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
+  .bar .name { flex: 1; text-align: center; letter-spacing: 0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  canvas { display: block; width: 100%; height: auto; }
+  .controls { width: min(100%, 760px); display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
+  button {
+    font: 600 13px var(--mono);
+    background: transparent;
+    color: var(--red);
+    box-shadow: inset 0 0 0 1px var(--red);
+    border: 0;
+    border-radius: 6px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+</style>
+
+<div class="term">
+  <div class="bar">
+    <span class="dots"><i></i><i></i><i></i></span>
+    <span class="name">python3 main.py — 128×84</span>
+    <span style="width:42px"></span>
+  </div>
+  <canvas id="screen" width="760" height="1020" aria-label="Merry Christmas: a rotating Christmas tree with lights and falling snow, drawn in coloured ASCII characters"></canvas>
+</div>
+<div class="controls">
+  <button id="replay" type="button">Replay</button>
+  <span id="status"></span>
+</div>
+
+<script>
+const META = __META__;
+const BLOB = "__BLOB__";
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const status = document.getElementById('status');
+const { w: W, h: H, n: N, period: PERIOD, chars: CHARS, palette } = META;
+const COLORS = [null, ...palette];
+// The first NI frames are the opening (played once, INTRO seconds long); the
+// N frames after them loop forever.
+const INTRO = META.intro, NI = META.ni;
+let frames = null, playing = false, frameIdx = -1, t0 = performance.now();
+function indexAt(elapsed) {
+  elapsed = Math.max(0, elapsed);
+  if (elapsed < INTRO) return Math.min(NI - 1, Math.floor(elapsed / INTRO * NI));
+  return NI + Math.floor(((elapsed - INTRO) % PERIOD) / PERIOD * N) % N;
+}
+let cw = 0, chh = 0, fs = 0;
+
+function layout() {
+  const cssW = canvas.parentElement.clientWidth;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cw = cssW / W;                 // a cell is half as wide as it is tall
+  chh = cw * 2.05;
+  fs = cw / 0.6;
+  canvas.style.height = (chh * H) + 'px';
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(chh * H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `700 ${fs}px "JetBrains Mono", ui-monospace, Menlo, monospace`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+}
+
+function draw(i) {
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, cw * W, chh * H);
+  if (!frames) return;
+  const base = i * W * H;
+  let last = -1;
+  for (let y = 0; y < H; y++) {
+    const cy = (y + 0.5) * chh;
+    for (let x = 0; x < W; x++) {
+      const v = frames[base + y * W + x];
+      if (!v) continue;
+      const c = v >> 4;
+      if (c !== last) { ctx.fillStyle = COLORS[c]; last = c; }
+      ctx.fillText(CHARS[v & 15], (x + 0.5) * cw, cy);
+    }
+  }
+}
+
+function tick(now) {
+  if (playing) {
+    const i = indexAt((now - t0) / 1000);
+    if (i !== frameIdx) { frameIdx = i; draw(i); }
+  }
+  requestAnimationFrame(tick);
+}
+
+async function decode() {
+  const bin = Uint8Array.from(atob(BLOB), ch => ch.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Uint16Array(await new Response(stream).arrayBuffer());
+}
+
+document.getElementById('replay').addEventListener('click', () => {
+  t0 = performance.now(); frameIdx = -1; playing = true;
+});
+window.addEventListener('resize', () => { layout(); if (frameIdx >= 0) draw(frameIdx); });
+
+(async () => {
+  layout(); draw(0);
+  try { await document.fonts.load(`700 16px "JetBrains Mono"`); } catch (e) {}
+  try {
+    frames = await decode();
+  } catch (e) {
+    status.textContent = 'This browser could not unpack the animation. Try a current Chrome, Safari or Firefox.';
+    return;
+  }
+  layout();
+  t0 = performance.now(); frameIdx = -1;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    draw(NI);                     // one still: the finished tree
+  } else {
+    playing = true;
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
