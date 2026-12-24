@@ -119,8 +119,8 @@
   }
   @keyframes glow { 0%, 100% { box-shadow: 0 0 18px rgba(255, 205, 90, 0.35), 0 0 2px rgba(255, 240, 190, 0.8); } 50% { box-shadow: 0 0 44px rgba(255, 205, 90, 0.75), 0 0 6px rgba(255, 240, 190, 0.9); } }
   #open:disabled { opacity: 0.55; cursor: default; animation: none; }
-  /* The music player runs invisibly. */
-  .sc { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+  .credit { margin-left: auto; font-size: 10px; color: #4a4a52; text-align: right; }
+  .credit a { color: inherit; }
   .gone { visibility: hidden; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { .stage, #gate { transition: none; } #open { animation: none; } }
@@ -141,11 +141,9 @@
   </div>
   <div class="controls">
     <button id="replay" type="button">Replay</button>
+    <span class="credit">♪ "Jingle Bells (Calm)" by <a href="https://incompetech.com" target="_blank" rel="noopener">Kevin MacLeod</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></span>
   </div>
 </div>
-<iframe id="sc" class="sc" title="Last Christmas by Wham!" aria-hidden="true" tabindex="-1" allow="autoplay; encrypted-media"
-        src="https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/soundcloud%253Atracks%253A252824138&amp;auto_play=false&amp;hide_related=true&amp;show_comments=false&amp;show_user=false&amp;show_reposts=false&amp;show_teaser=false&amp;visual=false"></iframe>
-<script src="https://w.soundcloud.com/player/api.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

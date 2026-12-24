@@ -17,7 +17,7 @@ After that the tree keeps turning while its lights twinkle and the snow falls, a
 
 The page opens on a black screen with an **Open** button. Pressing it starts the music and the animation together (the press is the tap browsers require before they allow sound), and the window fades in.
 
-**Music:** "Last Christmas" by Wham!, streamed from the official SoundCloud track through an invisible embedded player controlled with the SoundCloud Widget API (nothing is rehosted). It starts when you press Open, loops, and Replay restarts it. For local testing, `docs/audio/song.mp3` is used instead if present; audio files are never committed or deployed.
+**Music:** "Jingle Bells (Calm)" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), licensed under [Creative Commons: By Attribution 4.0](https://creativecommons.org/licenses/by/4.0/), in `docs/music/`. It starts when you press Open, loops, and Replay restarts it. The page credits it under the window.
 
 There are no images, videos or emoji in the scene. Every mark on the canvas is a character drawn from procedural 3D geometry, frame by frame.
 
