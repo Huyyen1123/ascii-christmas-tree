@@ -110,7 +110,7 @@ export class Engine {
   resize(cssW, cssH) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     // Cell size: about a hundred rows on any screen, within sensible limits.
-    const ch = Math.max(6.5, Math.min(12, cssH / 100));
+    const ch = Math.max(5, Math.min(12, cssH / 100));
     this.cw = ch / ASPECT;
     this.cols = Math.floor(cssW / this.cw);
     this.rows = Math.floor(cssH / ch);

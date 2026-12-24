@@ -15,7 +15,9 @@ It opens like a magical time-lapse of a real evergreen growing on a midnight-blu
 
 After that the tree keeps turning while its lights twinkle and the snow falls, and every 20 seconds Santa comes back for a slow flyby across the sky behind the tree, alternating direction. A minimal **replay** restarts everything.
 
-**Music:** if `docs/audio/song.mp3` exists, the page plays it on a loop, from the start (or from the first tap or click where the browser holds sound back), and Replay restarts it. Audio files are not committed or deployed (`.gitignore`, `.vercelignore`), so the song only plays where the file has been placed locally.
+The page opens on a black screen with an **Open** button. Pressing it starts the music and the animation together (the press is the tap browsers require before they allow sound), and the window fades in.
+
+**Music:** if `docs/audio/song.mp3` exists, it plays on a loop from the moment you press Open, and Replay restarts it. Audio files are not committed or deployed (`.gitignore`, `.vercelignore`), so the song only plays where the file has been placed locally.
 
 There are no images, videos or emoji in the scene. Every mark on the canvas is a character drawn from procedural 3D geometry, frame by frame.
 
@@ -23,7 +25,7 @@ There are no images, videos or emoji in the scene. Every mark on the canvas is a
 
 | file | contents |
 |------|----------|
-| `docs/index.html` | the page: full-screen canvas and the replay control |
+| `docs/index.html` | the page: an Open screen, then the scene in a terminal-style window with a Replay button below |
 | `docs/scene.js` | procedural geometry and its growth data. The tree is 34 whorls of branches in seven layers; each branch has a woody spine and alternating side shoots carrying needle tufts, plus its own sprouting time and growth duration. Also the trunk, a snowy ground plane, a spiral gold garland, glossy ornament spheres placed on real branch tips, twinkle lights, a five-point gold star, and ten presents with ribbons and bows. Plus the opening timeline and the heading's block font |
 | `docs/santa.js` | Santa as a 3D point cloud: red coat with white trim, belt and buckle, face, white beard and moustache, red hat with fur band and pompom, a waving arm, a sack of presents, the red and gold sleigh with a scrolled front and curled gold runners, four reindeer with antlers, collars and bells and legs that gallop, and the harness and reins. Also his flight path: entrance, laps, the climb over the treetop, and the exit |
 | `docs/engine.js` | the real-time renderer: per-branch growth (tip-first extension, side shoots, drooping with age, young-growth colour), the trunk climbing from the seed, wind sway, the seed and sprout, Santa's team (animated parts, posed along the flight path with yaw, pitch and banking, sharing the depth buffer with the tree), the sparkle trail, presents falling from the sleigh, the star carried in and set on the top, the camera pull-back as the tree grows, Y-axis rotation, camera tilt, perspective projection onto a monospaced grid, a depth buffer, Lambert and specular lighting with silhouette shading, brightness-to-glyph ramps (`. : + x * #` for needles, `. o O @` for ornaments), soft glow around emissive characters, reflections of the lights in the snow, falling snow, the star's particle burst, and the glowing heading |

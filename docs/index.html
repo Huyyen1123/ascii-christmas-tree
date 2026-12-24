@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Merry Christmas</title>
 <meta name="description" content="A Christmas tree made of thousands of characters, just for you.">
-<meta name="theme-color" content="#040a1c">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="favicon.ico">
 <script>
   // Vercel Web Analytics, loaded as a script (the page has no build step).
@@ -19,41 +19,133 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
-  /* A winter night: deep midnight blue, a little lighter where the tree stands. */
-  :root { color-scheme: dark; }
-  html, body { margin: 0; height: 100%; overflow: hidden; }
+  /* One window on pure black, like a terminal; the winter night is inside it. */
+  :root {
+    --bg: #000000;
+    --panel: #0c0c0e;
+    --line: #26262c;
+    --muted: #8d8d98;
+    --rose: #ff4d6d;        /* the Open and Replay buttons */
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
   body {
+    margin: 0;
+    background: var(--bg);
+    color: #e6e6ea;
+    font-family: var(--mono);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding-block: 20px 28px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
+    min-height: 100%;
+  }
+  .stage {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    opacity: 0;
+    transition: opacity 1.6s ease;
+  }
+  .stage.open { opacity: 1; }
+  .term {
+    /* as wide as fits, but never taller than the screen (the scene is 4:5) */
+    width: min(100%, 760px, calc((100vh - 140px) * 0.8));
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #000;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
+  .bar .name { flex: 1; text-align: center; letter-spacing: 0.02em; }
+  /* The night sky inside the window: deep midnight blue, a little lighter
+     where the tree stands, darker at the edges. */
+  .night {
+    position: relative;
+    aspect-ratio: 4 / 5;
     background:
       radial-gradient(ellipse 60% 55% at 50% 55%, rgba(40, 70, 140, 0.30), transparent 70%),
-      radial-gradient(ellipse 120% 90% at 50% 40%, #0a1736 0%, #060f27 45%, #02060f 100%) fixed,
-      #02060f;
-    color: #f4ecd8;
-    -webkit-font-smoothing: antialiased;
+      radial-gradient(ellipse 120% 90% at 50% 40%, #0a1736 0%, #060f27 45%, #02060f 100%);
   }
-  canvas { position: fixed; inset: 0; display: block; }
-  /* Edges fade into the night. */
-  body::after {
-    content: ""; position: fixed; inset: 0; pointer-events: none;
+  .night::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
     background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 60%, rgba(0, 2, 8, 0.55) 100%);
   }
-  .replay {
-    position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom));
-    transform: translateX(-50%); z-index: 2;
-    font: 700 11px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.18em; text-transform: lowercase;
-    color: rgba(244, 236, 216, 0.6); background: none; border: 0; padding: 6px 10px; cursor: pointer;
-    opacity: 0; pointer-events: none; transition: opacity 1.2s ease, color 0.2s;
+  canvas { position: absolute; inset: 0; display: block; }
+  .controls { width: min(100%, 760px, calc((100vh - 140px) * 0.8)); display: flex; align-items: center; gap: 16px; }
+  button {
+    font: 600 13px var(--mono);
+    border: 0;
+    border-radius: 6px;
+    padding: 7px 14px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--rose);
+    box-shadow: inset 0 0 0 1px var(--rose);
   }
-  .replay.on { opacity: 1; pointer-events: auto; }
-  .replay:hover, .replay:focus-visible { color: #ffd98a; }
-  .replay:focus-visible { outline: 1px solid rgba(255, 217, 138, 0.6); outline-offset: 2px; border-radius: 4px; }
-  @media (prefers-reduced-motion: reduce) { .replay { transition: none; } }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #gate {
+    position: fixed; inset: 0; z-index: 5;
+    display: grid; place-items: center;
+    background: var(--bg);
+    transition: opacity 0.8s ease;
+  }
+  #gate.leaving { opacity: 0; pointer-events: none; }
+  #open {
+    font: 700 16px var(--mono);
+    letter-spacing: 0.03em;
+    padding: 14px 44px;
+    border-radius: 999px;
+    color: #000;
+    background: var(--rose);
+    box-shadow: 0 0 28px rgba(255, 77, 109, 0.45);
+    animation: glow 2.4s ease-in-out infinite;
+  }
+  @keyframes glow { 0%, 100% { box-shadow: 0 0 18px rgba(255, 77, 109, 0.30); } 50% { box-shadow: 0 0 36px rgba(255, 77, 109, 0.65); } }
+  #open:disabled { opacity: 0.55; cursor: default; animation: none; }
+  .gone { visibility: hidden; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .stage, #gate { transition: none; } #open { animation: none; } }
 </style>
 </head>
 <body>
-<canvas id="scene" role="img" aria-label="Merry Christmas: a rotating Christmas tree made of thousands of characters, with golden garlands, ornaments, a glowing star and presents in the falling snow."></canvas>
-<button id="replay" class="replay" type="button">↻ replay</button>
+<div id="gate"><button id="open" type="button">Open</button></div>
+<div class="stage" id="stage">
+  <div class="term">
+    <div class="bar">
+      <span class="dots"><i></i><i></i><i></i></span>
+      <span class="name">christmas.py</span>
+      <span style="width:42px"></span>
+    </div>
+    <div class="night" id="night">
+      <canvas id="scene" role="img" aria-label="Merry Christmas: a Christmas tree grows from a seed, made of thousands of characters; Santa's sleigh circles it, drops presents and places the star."></canvas>
+    </div>
+  </div>
+  <div class="controls">
+    <button id="replay" type="button">Replay</button>
+  </div>
+</div>
 <script type="module" src="app.js"></script>
 </body>
 </html>
