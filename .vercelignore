@@ -2,3 +2,5 @@
 requirements.txt
 __pycache__/
 .venv/
+*.mp3
+docs/audio/

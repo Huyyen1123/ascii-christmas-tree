@@ -13,7 +13,9 @@ It opens like a magical time-lapse of a real evergreen growing on a midnight-blu
 7. On his last lap he climbs over the treetop carrying the glowing golden star and sets it on the top, where it lands in a burst of particles.
 8. He flies away into the distant night sky as **MERRY CHRISTMAS** appears in glowing gold ASCII letters.
 
-After that the tree keeps turning while its lights twinkle and the snow falls. A minimal **replay** restarts everything.
+After that the tree keeps turning while its lights twinkle and the snow falls, and every 20 seconds Santa comes back for a slow flyby across the sky behind the tree, alternating direction. A minimal **replay** restarts everything.
+
+**Music:** if `docs/audio/song.mp3` exists, the page plays it on a loop, from the start (or from the first tap or click where the browser holds sound back), and Replay restarts it. Audio files are not committed or deployed (`.gitignore`, `.vercelignore`), so the song only plays where the file has been placed locally.
 
 There are no images, videos or emoji in the scene. Every mark on the canvas is a character drawn from procedural 3D geometry, frame by frame.
 

@@ -205,6 +205,14 @@ function rawPos(t) {
     }
     return [r * Math.cos(phi), y, r * Math.sin(phi)];
   }
+  if (t >= FLYBY_FROM) {
+    // Encore flybys: every 20 s Santa crosses the sky slowly behind the tree,
+    // alternating direction, at a slightly different height each time.
+    const n = Math.floor((t - FLYBY_FROM) / FLYBY_EVERY), q = (t - FLYBY_FROM - n * FLYBY_EVERY) / FLYBY_TIME;
+    const dir = n % 2 ? -1 : 1, x = dir * (-4.6 + 9.2 * Math.min(1, Math.max(0, q)));
+    const y = 0.95 + 0.18 * Math.sin(n * 2.1) + 0.06 * Math.sin(q * Math.PI * 2);
+    return [x, y, 1.9 + 0.3 * Math.sin(n * 1.3) - 0.35 * Math.sin(q * Math.PI)];
+  }
   // Away into the distant night sky.
   const p0 = rawPos(T.exit - 1e-4), p0b = rawPos(T.exit - 0.05);
   const dir = [(p0[0] - p0b[0]) / 0.05, (p0[1] - p0b[1]) / 0.05, (p0[2] - p0b[2]) / 0.05];
@@ -212,7 +220,10 @@ function rawPos(t) {
   return bez(p0, [p0[0] + dir[0] * 0.9, p0[1] + dir[1] * 0.9 + 0.5, p0[2] + dir[2] * 0.9], [2.8, 2.9, 9.0], q);
 }
 
-export const santaActive = t => t > T.santaIn && t < T.exit + 4.6;
+const FLYBY_FROM = T.exit + 4.6 + 12;   // the first encore, about 20 s after he left
+const FLYBY_EVERY = 20, FLYBY_TIME = 11;
+export const santaActive = t => (t > T.santaIn && t < T.exit + 4.6) ||
+  (t >= FLYBY_FROM && (t - FLYBY_FROM) % FLYBY_EVERY < FLYBY_TIME);
 
 // Where the sleigh is, which way it faces, and how it leans into the turn.
 export function santaPose(t) {

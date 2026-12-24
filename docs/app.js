@@ -6,6 +6,32 @@ const canvas = document.getElementById('scene');
 const replay = document.getElementById('replay');
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Music: plays audio/song.mp3 if it is there (it is kept out of the public
+// repo). Browsers may hold sound back until the first tap, click or key, so
+// it also starts then. It loops, and Replay starts it from the beginning.
+const song = new Audio();
+let songReady = false, songPlaying = false;
+const TAPS = ['pointerdown', 'touchend', 'keydown'];
+function tryPlay() {
+  if (!songReady || songPlaying) return;
+  song.play().then(() => {
+    songPlaying = true;
+    TAPS.forEach(e => window.removeEventListener(e, tryPlay, true));
+  }).catch(() => {});
+}
+fetch('audio/song.mp3', { method: 'HEAD' }).then(r => {
+  if (!r.ok) return;
+  song.src = 'audio/song.mp3';
+  song.loop = true;
+  song.volume = 0.85;
+  songReady = true;
+  document.body.dataset.music = 'ready';
+  song.addEventListener('playing', () => { songPlaying = true; document.body.dataset.music = 'playing'; });
+  song.addEventListener('pause', () => { songPlaying = false; document.body.dataset.music = 'paused'; });
+  TAPS.forEach(e => window.addEventListener(e, tryPlay, true));
+  tryPlay();
+}).catch(() => {});
+
 let engine, t0 = 0, run = 1, frameMs = 16, frames = 0, fpsT = performance.now(), fps = 0;
 
 function size() {
@@ -14,6 +40,7 @@ function size() {
 
 function start() {
   t0 = performance.now();
+  if (songReady) { song.currentTime = 0; tryPlay(); }
   engine.setSeed(run++);
   replay.classList.remove('on');
 }
@@ -41,7 +68,8 @@ async function main() {
   size();
   window.addEventListener('resize', size);
   replay.addEventListener('click', start);
-  window.__xmas = { engine, get t() { return (performance.now() - t0) / 1000; }, get fps() { return fps; }, get frameMs() { return frameMs; } };
+  window.__xmas = { engine, get t() { return (performance.now() - t0) / 1000; }, get fps() { return fps; }, get frameMs() { return frameMs; },
+    seek(t) { t0 = performance.now() - t * 1000; } };   // for testing
   if (reduced) {
     // One still frame of the finished scene, no motion.
     const still = () => engine.render(T.heading + 4);
