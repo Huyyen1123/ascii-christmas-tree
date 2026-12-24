@@ -27,7 +27,8 @@
     --panel: #0c0c0e;
     --line: #26262c;
     --muted: #8d8d98;
-    --rose: #ff4d6d;        /* the Open and Replay buttons */
+    --rose: #ff4d6d;        /* the Replay button */
+    --gold: #ffd36b;        /* the Open button: warm golden light */
     --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     color-scheme: dark;
   }
@@ -110,12 +111,12 @@
     letter-spacing: 0.03em;
     padding: 14px 44px;
     border-radius: 999px;
-    color: #000;
-    background: var(--rose);
-    box-shadow: 0 0 28px rgba(255, 77, 109, 0.45);
+    color: #1a1200;
+    background: radial-gradient(circle at 50% 35%, #fff3c4 0%, var(--gold) 55%, #f0b23c 100%);
+    box-shadow: 0 0 28px rgba(255, 205, 90, 0.5);
     animation: glow 2.4s ease-in-out infinite;
   }
-  @keyframes glow { 0%, 100% { box-shadow: 0 0 18px rgba(255, 77, 109, 0.30); } 50% { box-shadow: 0 0 36px rgba(255, 77, 109, 0.65); } }
+  @keyframes glow { 0%, 100% { box-shadow: 0 0 18px rgba(255, 205, 90, 0.35), 0 0 2px rgba(255, 240, 190, 0.8); } 50% { box-shadow: 0 0 44px rgba(255, 205, 90, 0.75), 0 0 6px rgba(255, 240, 190, 0.9); } }
   #open:disabled { opacity: 0.55; cursor: default; animation: none; }
   .gone { visibility: hidden; }
   [hidden] { display: none !important; }
