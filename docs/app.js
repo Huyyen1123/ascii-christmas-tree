@@ -11,25 +11,57 @@ const stage = document.getElementById('stage');
 openBtn.disabled = true;                       // until the scene is built
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Music: audio/song.mp3, if it is there (it is kept out of the public repo).
-// Pressing Open counts as the tap browsers need before they allow sound, so
-// it starts right away and the animation starts with it. Replay restarts it.
+// Music: "Last Christmas" by Wham!, streamed from the official SoundCloud
+// track through an invisible player (nothing is rehosted). Pressing Open
+// counts as the tap browsers need before they allow sound, so it starts with
+// the animation. It loops, and Replay starts it from the beginning.
+// For local testing, audio/song.mp3 is used instead if it is there.
 const song = new Audio();
-let songReady = false;
+let localSong = false, widget = null, scReady = false, wantPlay = false, scPlaying = false, retryTimer = 0;
+const TAPS = ['pointerdown', 'touchend', 'keydown'];
+const music = state => { document.body.dataset.music = state; };
+
 fetch('audio/song.mp3', { method: 'HEAD' }).then(r => {
-  if (!r.ok || !(r.headers.get('content-type') || '').startsWith('audio')) return;   // no song here
+  if (!r.ok || !(r.headers.get('content-type') || '').startsWith('audio')) return;   // no local copy
+  localSong = true;
   song.src = 'audio/song.mp3';
   song.loop = true;
   song.volume = 0.85;
   song.preload = 'auto';
-  songReady = true;
-  song.addEventListener('playing', () => { document.body.dataset.music = 'playing'; });
-  song.addEventListener('pause', () => { document.body.dataset.music = 'paused'; });
+  song.addEventListener('playing', () => music('playing'));
+  song.addEventListener('pause', () => music('paused'));
 }).catch(() => {});
+
+function initSoundCloud() {
+  if (!window.SC || !SC.Widget) { music('unavailable'); return; }
+  widget = SC.Widget(document.getElementById('sc'));
+  const E = SC.Widget.Events;
+  widget.bind(E.READY, () => {
+    scReady = true;
+    widget.setVolume(85);
+    if (wantPlay && !localSong) widget.play();
+  });
+  // A blocked start reports PLAY then PAUSE at once, so only count it as
+  // playing once the song is actually moving.
+  widget.bind(E.PLAY_PROGRESS, () => {
+    if (!scPlaying && wantPlay) { scPlaying = true; music('playing'); stopRetry(); }
+  });
+  widget.bind(E.PAUSE, () => { scPlaying = false; });
+  widget.bind(E.FINISH, () => { widget.seekTo(0); widget.play(); });   // loop
+  widget.bind(E.ERROR, () => music('unavailable'));
+}
+// If a browser still refuses after Open, the next tap anywhere tries again.
+function retryOnTap() { if (!scPlaying && scReady) widget.play(); }
+function armRetry() { TAPS.forEach(e => window.addEventListener(e, retryOnTap, true)); }
+function stopRetry() { clearTimeout(retryTimer); TAPS.forEach(e => window.removeEventListener(e, retryOnTap, true)); }
+initSoundCloud();
+
 function playSong() {
-  if (!songReady) return;
-  song.currentTime = 0;
-  song.play().catch(() => {});
+  wantPlay = true;
+  if (localSong) { song.currentTime = 0; song.play().catch(() => {}); return; }
+  if (scReady) { widget.seekTo(0); widget.play(); }    // called straight from the click
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { if (!scPlaying) armRetry(); }, 3500);
 }
 
 let engine, t0 = 0, run = 1, frameMs = 16, frames = 0, fpsT = performance.now(), fps = 0, running = false;

@@ -17,7 +17,7 @@ After that the tree keeps turning while its lights twinkle and the snow falls, a
 
 The page opens on a black screen with an **Open** button. Pressing it starts the music and the animation together (the press is the tap browsers require before they allow sound), and the window fades in.
 
-**Music:** if `docs/audio/song.mp3` exists, it plays on a loop from the moment you press Open, and Replay restarts it. Audio files are not committed or deployed (`.gitignore`, `.vercelignore`), so the song only plays where the file has been placed locally.
+**Music:** "Last Christmas" by Wham!, streamed from the official SoundCloud track through an invisible embedded player controlled with the SoundCloud Widget API (nothing is rehosted). It starts when you press Open, loops, and Replay restarts it. For local testing, `docs/audio/song.mp3` is used instead if present; audio files are never committed or deployed.
 
 There are no images, videos or emoji in the scene. Every mark on the canvas is a character drawn from procedural 3D geometry, frame by frame.
 
