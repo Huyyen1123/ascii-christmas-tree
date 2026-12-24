@@ -2,7 +2,7 @@
 
 A cinematic Christmas scene made entirely of real text characters, rendered live in 3D in the browser. It's a gift from a programmer to someone special.
 
-It opens like a magical time-lapse of a real evergreen growing on a midnight-blue winter night:
+It opens like a magical time-lapse of a real evergreen growing on a black winter night:
 
 1. Snow falls on an empty snowy landscape. A seed drifts down and settles in the snow.
 2. A sprout pushes through, opening two seed leaves.

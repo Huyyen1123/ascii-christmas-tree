@@ -79,18 +79,11 @@
   .dots { display: flex; gap: 6px; }
   .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
   .bar .name { flex: 1; text-align: center; letter-spacing: 0.02em; }
-  /* The night sky inside the window: deep midnight blue, a little lighter
-     where the tree stands, darker at the edges. */
+  /* The night inside the window: pure black, like the page. */
   .night {
     position: relative;
     aspect-ratio: 4 / 5;
-    background:
-      radial-gradient(ellipse 60% 55% at 50% 55%, rgba(40, 70, 140, 0.30), transparent 70%),
-      radial-gradient(ellipse 120% 90% at 50% 40%, #0a1736 0%, #060f27 45%, #02060f 100%);
-  }
-  .night::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 60%, rgba(0, 2, 8, 0.55) 100%);
+    background: #000;
   }
   canvas { position: absolute; inset: 0; display: block; }
   .controls { width: min(100%, 760px, calc((100vh - 140px) * 0.8)); display: flex; align-items: center; gap: 16px; }
