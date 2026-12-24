@@ -1,0 +1,457 @@
+// Real-time ASCII renderer: rotate the point cloud about Y, tilt the camera,
+// perspective-project onto a monospaced character grid, keep the nearest
+// point per cell (depth buffer), light it, then draw each cell as a real
+// character. Glow, reflections in the snow, falling snow, the star's particle
+// burst and the heading are all made of characters too.
+
+import { GLYPHS, G, K, GROUND, STAR_Y, T, FONT, rng } from './scene.js';
+
+const TAU = Math.PI * 2;
+const PERIOD = 24;                       // seconds per turn
+const TILT = 9 * Math.PI / 180;
+const D = 3.4;                           // camera distance
+const ASPECT = 2.0;                      // a cell is twice as tall as it is wide
+const L = norm([-0.45, 0.65, -0.62]);    // moonlight: upper left, in front
+const HV = norm([L[0], L[1], L[2] - 1]); // half vector for highlights
+
+function norm(v) { const n = Math.hypot(...v); return v.map(x => x / n); }
+const smooth = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const backOut = x => { const c = 1.9; x -= 1; return 1 + (c + 1) * x * x * x + c * x * x; };
+
+const FOL_RAMP = [G['.'], G[':'], G['+'], G['x'], G['*'], G['#']];
+const ORN_RAMP = [G['.'], G[':'], G['o'], G['o'], G['O'], G['O']];
+const DIM = new Uint8Array(GLYPHS.length).map((_, i) => i);
+DIM[G['#']] = G['+']; DIM[G['|']] = G[':']; DIM[G['+']] = G['.']; DIM[G['o']] = G['.'];
+DIM[G['@']] = G['o']; DIM[G['*']] = G['+']; DIM[G[':']] = G['.'];
+
+export class Engine {
+  constructor(canvas, scene) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.s = scene;
+    this.stride = 1;
+    this.colorCache = new Map();
+    this.glowCache = new Map();
+    this.grownBy = 0;
+    for (let i = 0; i < scene.n; i++) this.grownBy = Math.max(this.grownBy, scene.rise[i] + scene.dur[i]);
+    this.measure();
+    this.setSeed(1);
+  }
+
+  setSeed(seed) {
+    // Snow and the star burst are drawn from a seed, so a replay matches.
+    const R = rng(seed * 977 + 13);
+    this.snow = Array.from({ length: 320 }, () => ({
+      x: R.range(-1.9, 1.9), z: R.range(-1.9, 1.9), off: R(), speed: R.range(0.09, 0.22),
+      da: R.range(0.02, 0.08), df: R.range(0.3, 0.9), ph: R() * TAU, big: R(),
+    }));
+    this.burst = Array.from({ length: 280 }, () => {
+      const u = R() * 2 - 1, a = R() * TAU, sp = R.range(0.25, 1.15);
+      const sq = Math.sqrt(1 - u * u);
+      return { vx: sq * Math.cos(a) * sp, vy: u * sp + 0.15, vz: sq * Math.sin(a) * sp * 0.5,
+               life: R.range(0.9, 2.3), hot: R() };
+    });
+  }
+
+  // Screen extent of the tree, presents and star over a full turn, so the
+  // scale fits the widest pose and never changes mid-spin.
+  measure() {
+    const s = this.s;
+    let top = 0, bot = 0, side = 0;
+    for (let a = 0; a < TAU; a += TAU / 16) {
+      const c = Math.cos(a), sn = Math.sin(a), ct = Math.cos(TILT), st = Math.sin(TILT);
+      for (let i = 0; i < s.n; i += 7) {
+        if (s.kind[i] === K.GROUND) continue;
+        const star = s.kind[i] === K.STAR;
+        const x = star ? s.x[i] : s.x[i] * c + s.z[i] * sn;
+        const z = star ? s.z[i] : -s.x[i] * sn + s.z[i] * c;
+        const y2 = ct * s.y[i] + st * z, z2 = -st * s.y[i] + ct * z;
+        const p = D / (z2 + D);
+        top = Math.max(top, y2 * p); bot = Math.max(bot, -y2 * p);
+        // Width follows the tree itself; presents may brush the edges.
+        if (s.kind[i] !== K.GIFT) side = Math.max(side, Math.abs(x * p));
+      }
+    }
+    this.ext = { top: top + 0.05, bot: bot + 0.03, side };
+  }
+
+  resize(cssW, cssH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Cell size: about a hundred rows on any screen, within sensible limits.
+    const ch = Math.max(6.5, Math.min(12, cssH / 100));
+    this.cw = ch / ASPECT;
+    this.cols = Math.floor(cssW / this.cw);
+    this.rows = Math.floor(cssH / ch);
+    this.chh = ch;
+    this.cssW = cssW; this.cssH = cssH;
+    this.offX = (cssW - this.cols * this.cw) / 2;
+    this.offY = (cssH - this.rows * ch) / 2;
+    this.canvas.width = Math.round(cssW * dpr);
+    this.canvas.height = Math.round(cssH * dpr);
+    this.canvas.style.width = cssW + 'px';
+    this.canvas.style.height = cssH + 'px';
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.font = `700 ${(this.cw / 0.6).toFixed(2)}px "JetBrains Mono", ui-monospace, Menlo, monospace`;
+    this.glowCache.clear();
+    this.layoutHeading();
+    // The scene fills the rows below the heading and above the message.
+    const topRow = this.headRows + 2, bottomRow = this.rows - Math.max(4, Math.round(this.rows * 0.07));
+    const avail = bottomRow - topRow;
+    const kH = avail / (this.ext.top + this.ext.bot);
+    const kW = (this.cols / 2 - 2) / (this.ext.side * ASPECT);
+    this.k = Math.min(kH, kW);
+    this.cy = topRow + this.ext.top * this.k + (avail - (this.ext.top + this.ext.bot) * this.k) / 2;
+    const n = this.cols * this.rows;
+    this.zbuf = new Float32Array(n);
+    this.win = new Int32Array(n);
+    this.refl = new Float32Array(n * 3);
+    this.outCh = new Uint8Array(n);
+    this.outCol = new Int32Array(n);
+    // Faint stars in the sky above the tree, fixed in the window.
+    const R = rng(91);
+    this.sky = Array.from({ length: Math.round(n / 260) }, () => ({
+      c: Math.floor(R() * this.cols), r: Math.floor(R() * this.rows * 0.75), ph: R() * TAU, f: R.range(0.3, 1.1), b: R.range(0.25, 0.6),
+    }));
+  }
+
+  layoutHeading() {
+    // "MERRY CHRISTMAS" on one line where it fits, otherwise on two.
+    const one = this.textCells('MERRY CHRISTMAS');
+    this.headLines = one.w + 4 <= this.cols ? [one] : [this.textCells('MERRY'), this.textCells('CHRISTMAS')];
+    this.headRows = 2 + this.headLines.length * 8;
+    const cells = [];
+    let row = 2, letterBase = 0;
+    for (const line of this.headLines) {
+      const x0 = Math.floor((this.cols - line.w) / 2);
+      for (const p of line.cells) cells.push({ c: x0 + p.c, r: row + p.r, letter: letterBase + p.letter, top: p.r === 0, u: (x0 + p.c) / this.cols });
+      letterBase += line.letters;
+      row += 8;
+    }
+    this.headCells = cells;
+    this.headLetters = letterBase;
+    this.headGlow = null;
+  }
+
+  textCells(text) {
+    const cells = [];
+    let x = 0, letter = 0;
+    for (const chr of text) {
+      const g = FONT[chr];
+      g.forEach((line, r) => [...line].forEach((px, c) => { if (px === '#') cells.push({ r, c: x + c, letter }); }));
+      x += g[0].length + 1;
+      if (chr !== ' ') letter++;
+    }
+    return { cells, w: x - 1, letters: letter };
+  }
+
+  color(r, g, b) {
+    const q = v => (v <= 0 ? 0 : v >= 1 ? 31 : (v * 31) | 0);
+    const key = (q(r) << 10) | (q(g) << 5) | q(b);
+    let s = this.colorCache.get(key);
+    if (!s) {
+      const e = v => Math.round(v * 255 / 31);
+      s = `rgb(${e(key >> 10)},${e((key >> 5) & 31)},${e(key & 31)})`;
+      this.colorCache.set(key, s);
+    }
+    return s;
+  }
+
+  glowSprite(r, g, b) {
+    // A soft radial glow in one of a few dozen tints, cached.
+    const q = v => Math.max(0, Math.min(3, Math.round(v * 3)));
+    const key = (q(r) << 4) | (q(g) << 2) | q(b);
+    let spr = this.glowCache.get(key);
+    if (!spr) {
+      const rad = Math.max(6, Math.ceil(this.cw * 3.2));
+      spr = document.createElement('canvas');
+      spr.width = spr.height = rad * 2;
+      const c = spr.getContext('2d');
+      const grad = c.createRadialGradient(rad, rad, 0, rad, rad, rad);
+      const col = `${Math.round(q(r) * 85)},${Math.round(q(g) * 85)},${Math.round(q(b) * 85)}`;
+      grad.addColorStop(0, `rgba(${col},0.55)`);
+      grad.addColorStop(0.35, `rgba(${col},0.18)`);
+      grad.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = grad;
+      c.fillRect(0, 0, rad * 2, rad * 2);
+      spr.rad = rad;
+      this.glowCache.set(key, spr);
+    }
+    return spr;
+  }
+
+  // ------------------------------------------------------------------
+  render(t) {
+    const s = this.s, C = this.cols, Rw = this.rows, k = this.k, cy = this.cy;
+    const zbuf = this.zbuf, win = this.win, refl = this.refl;
+    zbuf.fill(Infinity); win.fill(-1); refl.fill(0);
+    const ang = TAU * t / PERIOD + 0.35;
+    const c = Math.cos(ang), sn = Math.sin(ang), ct = Math.cos(TILT), st = Math.sin(TILT);
+    const grown = t >= this.grownBy;
+    const kx = k * ASPECT, half = C / 2;
+
+    // Projected positions are kept for shading.
+    if (!this.P || this.P.length !== s.n * 3) { this.P = new Float32Array(s.n * 3); this.F = new Float32Array(s.n); }
+    const P = this.P, F = this.F;
+    const reflect = [];
+
+    for (let i = 0; i < s.n; i++) {
+      if (i < s.folEnd && this.stride > 1 && i % this.stride) continue;
+      let f = 1;
+      if (!grown) {
+        f = smooth((t - s.rise[i]) / s.dur[i]);
+        if (f < 0.02) { F[i] = 0; continue; }
+      }
+      F[i] = f;
+      const kind = s.kind[i];
+      let x = s.x[i], y = s.y[i], z = s.z[i];
+      if (f < 1) {
+        let sc = 1;
+        if (kind === K.FOLIAGE) sc = 0.35 + 0.65 * f;
+        else if (kind === K.ORNAMENT || kind === K.STAR) sc = Math.max(0, backOut(f));
+        else if (kind === K.GIFT || kind === K.LIT) sc = f;
+        const px = s.px[i], py = s.py[i], pz = s.pz[i], m = (1 - f) * (1 - f);
+        x = px + (x - px) * sc + s.sx[i] * m;
+        y = py + (y - py) * sc + s.sy[i] * m;
+        z = pz + (z - pz) * sc + s.sz[i] * m;
+      }
+      let xr, zr;
+      if (kind === K.STAR) { xr = x; zr = z; }                 // always faces the viewer
+      else { xr = x * c + z * sn; zr = -x * sn + z * c; }
+      const y2 = ct * y + st * zr, z2 = -st * y + ct * zr;
+      const depth = z2 + D;
+      if (depth < 0.2) continue;
+      const p = D / depth;
+      const sx = (half + xr * p * kx) | 0, sy = (cy - y2 * p * k) | 0;
+      if (sx < 0 || sx >= C || sy < 0 || sy >= Rw) continue;
+      const cell = sy * C + sx;
+      if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = i; }
+      P[i * 3] = xr; P[i * 3 + 1] = y2; P[i * 3 + 2] = depth;
+      // Lights, the star and the garland are mirrored in the snow.
+      if ((kind === K.LIGHT || kind === K.STAR || (kind === K.GARLAND && (i & 3) === 0)) && f > 0.5) {
+        const yr = 2 * GROUND - y;
+        const xm = kind === K.STAR ? x : xr, zm = kind === K.STAR ? z : zr;
+        const ym2 = ct * yr + st * zm, zm2 = -st * yr + ct * zm + D;
+        const pm = D / zm2;
+        const mx = (half + xm * pm * kx) | 0, my = (cy - ym2 * pm * k) | 0;
+        if (mx >= 0 && mx < C && my >= 0 && my < Rw) reflect.push(my * C + mx, i);
+      }
+    }
+
+    // Falling snow and the star's particle burst live in world space (only
+    // the camera tilt applies); they are extra points in the same buffer.
+    const extra = [];
+    const pushExtra = (x, y, z, r, g, b, ch, glow) => {
+      const y2 = ct * y + st * z, depth = -st * y + ct * z + D;
+      if (depth < 0.3) return;
+      const p = D / depth;
+      const sx = (half + x * p * kx) | 0, sy = (cy - y2 * p * k) | 0;
+      if (sx < 0 || sx >= C || sy < 0 || sy >= Rw) return;
+      const cell = sy * C + sx;
+      if (depth < zbuf[cell]) { zbuf[cell] = depth; win[cell] = -2 - extra.length; }
+      extra.push({ r, g, b, ch, glow });
+    };
+    const H = 1.85 - GROUND;
+    for (const f of this.snow) {
+      const y = 1.85 - ((f.off * H + f.speed * t) % H);
+      const x = f.x + f.da * Math.sin(f.df * t + f.ph), z = f.z + f.da * 0.7 * Math.cos(f.df * 1.3 * t + f.ph);
+      const near = z < -0.9;
+      const fade = Math.min(1, (y - GROUND) / 0.12) * Math.min(1, (1.85 - y) / 0.2);
+      const b = (near ? 0.95 : 0.55 + 0.3 * f.big) * fade;
+      if (b < 0.05) continue;
+      pushExtra(x, y, z, 0.86 * b, 0.9 * b, b, near || f.big > 0.75 ? G['*'] : f.big > 0.4 ? G['.'] : G["'"], false);
+    }
+    const bt = t - T.star;
+    if (bt > 0 && bt < 2.6) {
+      for (const p of this.burst) {
+        if (bt > p.life) continue;
+        const drag = (1 - Math.exp(-1.7 * bt)) / 1.7;
+        const x = p.vx * drag, y = STAR_Y + p.vy * drag - 0.12 * bt * bt, z = p.vz * drag;
+        const a = 1 - bt / p.life;
+        const r = 1, g = 0.78 + 0.2 * p.hot * a, b = 0.3 + 0.55 * p.hot * a;
+        pushExtra(x, y, z, r * a, g * a, b * a, a > 0.6 ? G['*'] : a > 0.3 ? G['+'] : G['.'], a > 0.35);
+      }
+    }
+
+    // Reflections: soft colour on the snow under each light.
+    for (let j = 0; j < reflect.length; j += 2) {
+      const cell = reflect[j], i = reflect[j + 1];
+      const w = s.kind[i] === K.STAR ? 0.16 : 0.09;
+      for (const d of [0, -1, 1, C, -C]) {
+        const q = cell + d;
+        if (q < 0 || q >= C * Rw) continue;
+        const ww = d === 0 ? w : w * 0.45;
+        refl[q * 3] += s.r[i] * ww; refl[q * 3 + 1] += s.g[i] * ww; refl[q * 3 + 2] += s.b[i] * ww;
+      }
+    }
+
+    this.draw(t, c, sn, ct, st, extra);
+  }
+
+  draw(t, c, sn, ct, st, extra) {
+    const s = this.s, C = this.cols, Rw = this.rows, ctx = this.ctx;
+    const zbuf = this.zbuf, win = this.win, refl = this.refl, F = this.F;
+    const cw = this.cw, ch = this.chh, ox = this.offX, oy = this.offY;
+    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    ctx.font = this.font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Faint stars in the sky.
+    for (const p of this.sky) {
+      if (win[p.r * C + p.c] !== -1) continue;
+      const b = p.b * (0.55 + 0.45 * Math.sin(p.f * t + p.ph));
+      ctx.fillStyle = this.color(0.6 * b, 0.7 * b, b);
+      ctx.fillText(b > 0.42 ? '+' : '.', ox + (p.c + 0.5) * cw, oy + (p.r + 0.5) * ch);
+    }
+
+    const glows = [];
+    let starX = -1, starY = -1, starA = 0;
+    const cells = [];
+    for (let cell = 0; cell < C * Rw; cell++) {
+      const w = win[cell];
+      if (w === -1) continue;
+      let r, g, b, glyph, glow = 0;
+      if (w <= -2) {
+        const e = extra[-2 - w];
+        r = e.r; g = e.g; b = e.b; glyph = e.ch;
+        if (e.glow) glow = 0.8;
+      } else {
+        const i = w, kind = s.kind[i], f = F[i];
+        if (kind === K.LIGHT || kind === K.STAR || kind === K.GARLAND) {
+          let br;
+          if (kind === K.LIGHT) {
+            const wv = 0.5 + 0.5 * Math.sin(s.tw[i] * TAU * t / 3 + s.tph[i]);
+            br = 0.3 + 0.75 * wv * wv;
+            glyph = br > 0.7 ? G['*'] : br > 0.45 ? G['+'] : G['.'];
+            if (br > 0.6) glow = br * 0.9;
+          } else if (kind === K.STAR) {
+            const wv = 0.5 + 0.5 * Math.sin(s.tw[i] * t + s.tph[i]);
+            br = (0.78 + 0.3 * wv) + (1 - f) * 0.9;
+            glyph = s.ch[i];
+            if (glyph === G['@'] || glyph === G['#']) { starX = cell % C; starY = (cell / C) | 0; starA = f; }
+            if ((cell & 3) === 0) glow = 0.7;
+          } else {
+            // The garland lights up slowly after it appears, then a soft
+            // shimmer runs along it.
+            const lit = smooth((t - s.rise[i] - 0.4) / 1.8);
+            const shimmer = 0.82 + 0.18 * Math.sin(TAU * (s.tph[i] * 9 - t * 0.35));
+            br = (0.3 + 0.95 * lit) * shimmer;
+            glyph = s.ch[i];
+            if (lit > 0.5 && (cell % 2) === 0) glow = 0.5 * lit;
+          }
+          br *= f;
+          r = s.r[i] * br; g = s.g[i] * br; b = s.b[i] * br;
+        } else {
+          // Lit surfaces: rotate the normal like the point, face the camera.
+          let nx = s.nx[i] * c + s.nz[i] * sn, nz = -s.nx[i] * sn + s.nz[i] * c, ny = s.ny[i];
+          const ny2 = ct * ny + st * nz; nz = -st * ny + ct * nz; ny = ny2;
+          if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; }
+          const diff = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+          const depth = zbuf[cell];
+          const cue = Math.min(1.12, Math.max(0.55, 1.35 - 0.42 * (depth - D + 1)));
+          // Silhouette: darken where a neighbour is clearly nearer.
+          let edge = 1;
+          const nb = Math.min(cell >= C ? zbuf[cell - C] : Infinity, cell + C < C * Rw ? zbuf[cell + C] : Infinity,
+                              zbuf[cell - 1] ?? Infinity, zbuf[cell + 1] ?? Infinity);
+          if (depth - nb > 0.08) edge = 0.55;
+          let shade = (0.5 + 0.75 * diff) * cue * edge;
+          r = s.r[i] * shade; g = s.g[i] * shade; b = s.b[i] * shade;
+          // Night air: a cool blue tint in the shadows.
+          b += 0.05 * (1 - diff);
+          const lum = Math.max(r, g, b);
+          if (kind === K.FOLIAGE) {
+            glyph = FOL_RAMP[Math.min(5, Math.max(0, ((lum - 0.1) / 0.55 * 6) | 0))];
+          } else if (kind === K.ORNAMENT) {
+            const sp = Math.pow(Math.max(0, nx * HV[0] + ny * HV[1] + nz * HV[2]), 36);
+            glyph = ORN_RAMP[Math.min(5, Math.max(0, ((lum - 0.05) / 0.75 * 6) | 0))];
+            if (sp > 0.45) { glyph = G['@']; r += 0.6 * sp; g += 0.6 * sp; b += 0.6 * sp; }
+          } else {
+            glyph = s.ch[i];
+            if (lum < 0.22) glyph = DIM[glyph];
+            if (kind === K.GROUND) {
+              r += refl[cell * 3]; g += refl[cell * 3 + 1]; b += refl[cell * 3 + 2];
+              if (s.tw[i] > 0) {                     // a few snow crystals glint
+                const gl = Math.max(0, Math.sin(1.3 * t + s.tph[i] * 7));
+                if (gl > 0.92) { glyph = G['*']; r = g = b = 0.95; }
+              }
+            }
+          }
+          r *= f; g *= f; b *= f;
+        }
+      }
+      cells.push(cell, glyph, r, g, b);
+      if (glow > 0) glows.push(cell, r, g, b, glow);
+    }
+
+    // Glow underneath the characters.
+    ctx.globalCompositeOperation = 'lighter';
+    if (starA > 0.05 && starX >= 0) {
+      const R = this.k * 0.55 * cw * ASPECT * (0.92 + 0.08 * Math.sin(t * 1.7));
+      const gx = ox + (starX + 0.5) * cw, gy = oy + (starY + 0.5) * ch;
+      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, R);
+      grad.addColorStop(0, `rgba(255,214,120,${0.34 * starA})`);
+      grad.addColorStop(0.4, `rgba(255,190,90,${0.1 * starA})`);
+      grad.addColorStop(1, 'rgba(255,180,80,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(gx - R, gy - R, R * 2, R * 2);
+    }
+    for (let j = 0; j < glows.length; j += 5) {
+      const cell = glows[j];
+      const spr = this.glowSprite(glows[j + 1], glows[j + 2], glows[j + 3]);
+      ctx.globalAlpha = Math.min(1, glows[j + 4]);
+      ctx.drawImage(spr, ox + (cell % C + 0.5) * cw - spr.rad, oy + (((cell / C) | 0) + 0.5) * ch - spr.rad);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    // The characters.
+    let last = '';
+    for (let j = 0; j < cells.length; j += 5) {
+      const cell = cells[j];
+      const col = this.color(cells[j + 2], cells[j + 3], cells[j + 4]);
+      if (col !== last) { ctx.fillStyle = col; last = col; }
+      ctx.fillText(GLYPHS[cells[j + 1]], ox + (cell % C + 0.5) * cw, oy + (((cell / C) | 0) + 0.5) * ch);
+    }
+
+    this.drawHeading(t);
+  }
+
+  drawHeading(t) {
+    const ht = t - T.heading;
+    if (ht < 0) return;
+    const ctx = this.ctx, cw = this.cw, ch = this.chh, ox = this.offX, oy = this.offY;
+    const step = 1.5 / Math.max(1, this.headLetters - 1);
+    // A soft gold glow behind the letters, drawn once and reused.
+    if (!this.headGlow) {
+      const g = document.createElement('canvas');
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      g.width = Math.round(this.cssW * dpr); g.height = Math.round((this.headRows + 3) * ch * dpr);
+      const c2 = g.getContext('2d');
+      c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c2.fillStyle = 'rgba(255,196,90,0.5)';
+      c2.shadowColor = 'rgba(255,190,80,0.95)';
+      c2.shadowBlur = ch * 2.2;
+      for (const p of this.headCells) c2.fillRect(ox + p.c * cw, oy + p.r * ch + ch * 0.15, cw, ch * 0.7);
+      this.headGlow = g;
+    }
+    const glowA = Math.min(1, ht / 2.2);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.55 * glowA * (0.9 + 0.1 * Math.sin(t * 1.3));
+    ctx.drawImage(this.headGlow, 0, 0, this.cssW, (this.headRows + 3) * ch);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    let last = '';
+    for (const p of this.headCells) {
+      const pop = Math.min(1, Math.max(0, (ht - p.letter * step) / 0.35));
+      if (pop <= 0) continue;
+      // Gold, lighter at the top of each letter, with a slow shimmer.
+      const wave = Math.pow(0.5 + 0.5 * Math.cos(TAU * (t * 0.12 - p.u)), 10);
+      let r = 1, g = 0.72 + (p.top ? 0.18 : 0) + 0.2 * wave, b = 0.26 + (p.top ? 0.25 : 0) + 0.5 * wave;
+      const flash = 1 - pop;
+      r = r * pop + flash; g = g * pop + flash; b = b * pop + flash;
+      const col = this.color(r, g, b);
+      if (col !== last) { ctx.fillStyle = col; last = col; }
+      ctx.fillText(wave > 0.6 ? '@' : '#', ox + (p.c + 0.5) * cw, oy + (p.r + 0.5) * ch);
+    }
+  }
+}
