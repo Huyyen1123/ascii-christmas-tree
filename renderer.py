@@ -93,8 +93,9 @@ class Renderer:
 
     def _twinkle(self, t):
         s = self.s
-        w = 0.5 + 0.5 * np.sin(TAU * s.tw * t / self.period + s.tph)
-        return 0.25 + 0.75 * w ** 2
+        w = 0.5 + 0.5 * np.sin(TAU * np.maximum(s.tw, 1) * t / self.period + s.tph)
+        # tw = 0: a steady light with a faint shimmer; otherwise a full twinkle.
+        return np.where(s.tw == 0, 0.82 + 0.18 * w, 0.2 + 0.8 * w ** 2), w
 
     # ------------------------------------------------------------------
     def project(self, t, W, H):
@@ -126,17 +127,19 @@ class Renderer:
         emis = self.emissive[vis]
         ramp = self.ramp_pts[vis]
         fol = self.fol_pts[vis]
-        # Lights twinkle; the star pulses gently and flashes as it appears.
+        # Lights burn or twinkle; the star sparkles and flashes as it appears.
         lt = self.light_pts[vis]
-        if lt.any():
-            b = self._twinkle(t)[vis][lt]
-            col[lt] *= b[:, None]
-            chs[lt] = np.where(b > 0.62, ci('*'), np.where(b > 0.4, ci('+'), ci('.')))
         st = self.star_pts[vis]
-        if st.any():
-            pulse = 0.9 + 0.1 * np.cos(TAU * 3 * t / self.period)
+        glows = lt | st
+        if glows.any():
+            b, w = self._twinkle(t)
+            b, w = b[vis], w[vis]
+            col[lt] *= b[lt][:, None]
+            steady = (s.tw[vis] == 0)[lt]
+            chs[lt] = np.where(steady, ci('o'),
+                               np.where(b[lt] > 0.62, ci('*'), np.where(b[lt] > 0.4, ci('+'), ci('.'))))
             flash = 1 - f[st]
-            col[st] = np.clip(col[st] * pulse + flash[:, None] * 0.8, 0, 1)
+            col[st] = np.clip(col[st] * (0.72 + 0.28 * w[st])[:, None] + flash[:, None] * 0.8, 0, 1)
 
         M = self._matrix(t)
         Pc = P @ M.T
@@ -160,6 +163,8 @@ class Renderer:
             chs = np.concatenate([chs, sch[keep]])
             emis = np.concatenate([emis, np.ones(keep.sum(), bool)])
             ramp = np.concatenate([ramp, np.zeros(keep.sum(), bool)])
+            glows = np.concatenate([glows, np.zeros(keep.sum(), bool)])
+            st = np.concatenate([st, np.zeros(keep.sum(), bool)])
             fol = np.concatenate([fol, np.zeros(keep.sum(), bool)])
 
         k, cy = self._fit(W, H)
@@ -199,9 +204,34 @@ class Renderer:
         e = emis[src]
         shade = np.where(e, 1.0, shade)
         spec = np.where(e, 0.0, spec)
-        rgb = np.clip(col[src] * shade[:, None] + (0.2 * spec)[:, None], 0, 1)
-        rgb = rgb ** 0.78
-        rgb = (rgb * 255).astype(np.int32)
+        rgbf = np.clip(col[src] * shade[:, None] + (0.2 * spec)[:, None], 0, 1)
+
+        # Glow: the lights and the star bleed a little colour onto the
+        # needles around them, and the star throws a soft halo into the dark.
+        grid = np.zeros((W * H, 3), np.float32)
+        grid[cell] = rgbf
+        filled = np.zeros(W * H, bool)
+        filled[cell] = True
+        is_em = np.zeros(W * H, bool)
+        is_em[cell] = e
+        gl = glows[src]
+        light_img = np.zeros((W * H, 3), np.float32)
+        light_img[cell[gl]] = rgbf[gl]
+        bloom = self._blur(light_img.reshape(H, W, 3), (0.35, 0.7, 1, 0.7, 0.35), (0.5, 1, 0.5)).reshape(-1, 3)
+        lit_needles = filled & ~is_em
+        grid[lit_needles] = np.clip(grid[lit_needles] + 0.3 * bloom[lit_needles], 0, 1)
+        halo_c = np.zeros(W * H, bool)
+        sg = st[src]
+        if sg.any():
+            star_img = np.zeros((W * H, 3), np.float32)
+            star_img[cell[sg]] = rgbf[sg]
+            halo = self._blur(star_img.reshape(H, W, 3), (0.2, 0.35, 0.55, 0.8, 1, 0.8, 0.55, 0.35, 0.2),
+                              (0.3, 0.7, 1, 0.7, 0.3)).reshape(-1, 3) / 6.0
+            strength = halo.max(axis=1)
+            halo_c = ~filled & (strength > 0.2)
+            grid[halo_c] = np.clip(halo[halo_c] * 1.1, 0, 0.55)
+
+        rgb = (np.clip(grid, 0, 1) ** 0.78 * 255).astype(np.int32)
 
         out_c = np.zeros(W * H, np.uint8)
         out_k = np.full(W * H, -1, np.int32)
@@ -218,9 +248,29 @@ class Renderer:
             level = np.clip((lum[fo] - 0.1) / 0.7, 0, 0.999)
             g[fo] = self.fol_ramp[(level * len(self.fol_ramp)).astype(np.int32)]
         out_c[cell] = g
-        q = ((rgb >> 4) << 4) | 8                             # 16 levels/channel
-        out_k[cell] = (q[:, 0] << 16) | (q[:, 1] << 8) | q[:, 2]
+        if halo_c.any():
+            out_c[halo_c] = np.where(strength[halo_c] > 0.3, ci(':'), ci('.'))
+        drawn = filled | halo_c
+        q = ((rgb[drawn] >> 4) << 4) | 8                      # 16 levels/channel
+        out_k[drawn] = (q[:, 0] << 16) | (q[:, 1] << 8) | q[:, 2]
         return out_c.reshape(H, W), out_k.reshape(H, W)
+
+    @staticmethod
+    def _blur(img, kx, ky):
+        """Separable blur of an (H, W, 3) image: kx across, then ky down."""
+        def conv(a, k, axis):
+            out = np.zeros_like(a)
+            c = len(k) // 2
+            n = a.shape[axis]
+            for i, wgt in enumerate(k):
+                d = i - c
+                src = [slice(None)] * 3
+                dst = [slice(None)] * 3
+                src[axis] = slice(max(0, -d), n - max(0, d))
+                dst[axis] = slice(max(0, d), n - max(0, -d))
+                out[tuple(dst)] += wgt * a[tuple(src)]
+            return out
+        return conv(conv(img, kx, 1), ky, 0)
 
     # ------------------------------------------------------------------
     def frame(self, t, W, H):

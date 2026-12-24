@@ -11,7 +11,7 @@ TAU = 2.0 * np.pi
 
 # Every point stores an index into this table (at most 16 entries: the web
 # player packs the glyph into 4 bits).
-CHARS = " .:+*o%#=~-'@^|█"     # the last is a full block, for the banner
+CHARS = " .:+*o%#@^|\u2588-/\\'"   # \u2588 is a full block, for the banner
 _CI = {c: i for i, c in enumerate(CHARS)}
 
 # How a point is drawn.
