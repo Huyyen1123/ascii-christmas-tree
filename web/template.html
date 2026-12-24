@@ -12,81 +12,114 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
 <style>
-  /* One terminal window, centred on pure black: the tree is the whole page. */
+  /* A terminal window glowing on a dark pine-green night. */
   :root {
     --bg: #000000;
-    --panel: #0c0c0e;
-    --line: #26262c;
-    --muted: #8d8d98;
-    --red: #ff4d5e;         /* Replay button */
+    --panel: #0b0d0c;
+    --line: #2a2f2c;
+    --fg: #f2f2ee;
+    --muted: #9aa39d;
+    --gold: #ffcf5a;
+    --live: #39d36b;
     --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     color-scheme: dark;
   }
   html, body { height: 100%; }
   body {
-    background: var(--bg);
-    color: #e6e6ea;
+    margin: 0;
+    background: radial-gradient(ellipse 70% 60% at 50% 45%, #0a2214 0%, #04100a 45%, #000 100%) fixed, #000;
+    color: var(--fg);
     font-family: var(--mono);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 14px;
-    padding-block: 20px 28px;
+    justify-content: center;
+    gap: 16px;
+    padding-block: 18px 24px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
     box-sizing: border-box;
+    min-height: 100%;
   }
   .term {
-    /* as wide as fits, but never taller than the screen (the canvas is
-       ~1.35x as tall as wide, plus the title bar, button and padding) */
-    width: min(100%, 760px, calc((100vh - 130px) * 0.74));
+    /* as wide as fits, but never taller than the screen */
+    width: min(100%, 860px, calc((100vh - 250px) / 1.07));
     background: var(--bg);
     border: 1px solid var(--line);
     border-radius: 10px;
     overflow: hidden;
+    box-shadow: 0 0 60px rgba(30, 120, 60, 0.18), 0 20px 50px rgba(0, 0, 0, 0.6);
   }
   .bar {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    gap: 8px;
     padding: 8px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
     font-size: 12px;
-    color: var(--muted);
+    color: var(--fg);
   }
   .dots { display: flex; gap: 6px; }
-  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
-  .bar .name { flex: 1; text-align: center; letter-spacing: 0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #ff5f57; }
+  .dots i:nth-child(2) { background: #febc2e; }
+  .dots i:nth-child(3) { background: #28c840; }
+  .bar .name { letter-spacing: 0.03em; }
+  .live { justify-self: end; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--live); letter-spacing: 0.06em; }
+  .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px var(--live); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  h1 {
+    margin: 0;
+    padding: 18px 12px 4px;
+    text-align: center;
+    font-weight: 500;
+    font-size: clamp(18px, 5.2vw, 40px);
+    letter-spacing: 0.22em;
+    color: var(--fg);
+    text-shadow: 0 0 14px rgba(255, 255, 255, 0.18);
+    white-space: nowrap;
+  }
+  h1 .spark { color: var(--gold); font-size: 0.7em; letter-spacing: 0; vertical-align: 0.1em; text-shadow: 0 0 10px rgba(255, 207, 90, 0.7); }
+  .note { margin: 0; padding: 2px 12px 16px; text-align: center; font-size: clamp(11px, 2.4vw, 15px); color: var(--fg); letter-spacing: 0.04em; }
+  .fade { opacity: 0; transition: opacity 1.4s ease; }
+  .fade.on { opacity: 1; }
   canvas { display: block; width: 100%; height: auto; }
-  .controls { width: min(100%, 760px); display: flex; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
   button {
     font: 600 13px var(--mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     background: transparent;
-    color: var(--red);
-    box-shadow: inset 0 0 0 1px var(--red);
-    border: 0;
+    color: var(--fg);
+    border: 1px solid rgba(255, 255, 255, 0.75);
     border-radius: 6px;
-    padding: 7px 14px;
+    padding: 8px 16px;
     cursor: pointer;
   }
-  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  button:hover { background: rgba(255, 255, 255, 0.06); }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  #status { font-size: 13px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { .fade { transition: none; } .live::before { animation: none; } }
 </style>
 
 <div class="term">
   <div class="bar">
     <span class="dots"><i></i><i></i><i></i></span>
-    <span class="name">python3 main.py — 128×84</span>
-    <span style="width:42px"></span>
+    <span class="name">christmas.py</span>
+    <span class="live">LIVE</span>
   </div>
-  <canvas id="screen" width="760" height="1020" aria-label="Merry Christmas: a rotating Christmas tree with lights and falling snow, drawn in coloured ASCII characters"></canvas>
+  <h1 id="title" class="fade"><span class="spark">✳</span> MERRY CHRISTMAS <span class="spark">✳</span></h1>
+  <canvas id="screen" width="860" height="920" aria-label="A rotating Christmas tree with ornaments, gold garlands, twinkling lights, a gold star and presents, drawn in coloured ASCII characters, with snow falling"></canvas>
+  <p id="note" class="note fade">Wishing you a little magic this Christmas.</p>
 </div>
-<div class="controls">
-  <button id="replay" type="button">Replay</button>
-  <span id="status"></span>
-</div>
+<button id="replay" type="button">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+  Replay
+</button>
+<span id="status"></span>
 
 <script>
 const META = __META__;
@@ -95,6 +128,8 @@ const BLOB = "__BLOB__";
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
+const title = document.getElementById('title');
+const note = document.getElementById('note');
 const { w: W, h: H, n: N, period: PERIOD, chars: CHARS, palette } = META;
 const COLORS = [null, ...palette];
 // The first NI frames are the opening (played once, INTRO seconds long); the
@@ -143,8 +178,11 @@ function draw(i) {
 
 function tick(now) {
   if (playing) {
-    const i = indexAt((now - t0) / 1000);
+    const el = (now - t0) / 1000;
+    const i = indexAt(el);
     if (i !== frameIdx) { frameIdx = i; draw(i); }
+    title.classList.toggle('on', el >= META.title_at);
+    note.classList.toggle('on', el >= META.note_at);
   }
   requestAnimationFrame(tick);
 }
@@ -167,12 +205,14 @@ window.addEventListener('resize', () => { layout(); if (frameIdx >= 0) draw(fram
     frames = await decode();
   } catch (e) {
     status.textContent = 'This browser could not unpack the animation. Try a current Chrome, Safari or Firefox.';
+    title.classList.add('on'); note.classList.add('on');
     return;
   }
   layout();
   t0 = performance.now(); frameIdx = -1;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     draw(NI);                     // one still: the finished tree
+    title.classList.add('on'); note.classList.add('on');
   } else {
     playing = true;
   }

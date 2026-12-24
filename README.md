@@ -1,6 +1,6 @@
 # ASCII Christmas Tree
 
-A rotating 3D Christmas tree drawn in coloured ASCII, for the terminal and the web, in the style of the giant Rockefeller Center tree. It's a tall Norway spruce covered in thousands of multicoloured lights, with a spiky crystal star on top. The tree grows in, the lights sweep on from the bottom up like a tree-lighting ceremony, and the star bursts on. Snow falls the whole time, and **MERRY CHRISTMAS** shines above it.
+A rotating 3D Christmas tree drawn in coloured ASCII, for the terminal and the web. It's a full, layered fir with red, gold and white ornaments, draped gold garlands and warm twinkle lights, topped by a glowing gold star, with wrapped presents on a snowy mound. Snow falls the whole time. The web page frames it with **✳ MERRY CHRISTMAS ✳** and *Wishing you a little magic this Christmas.*
 
 It is built the same way as the [ASCII flower bouquet](https://github.com/Huyyen1123/ascii-flower-bouquet): a procedural 3D point cloud, perspective projection, a Z-buffer, Lambert and specular lighting, silhouette outlines, and ANSI true colour.
 
@@ -12,7 +12,7 @@ pip install -r requirements.txt
 python3 main.py              # Ctrl+C to quit
 ```
 
-Options: `--fps 60`, `--period 15` (seconds per turn), `--snow 170`, `--no-snow`, `--no-grow` (start fully lit), `--no-banner`.
+Options: `--fps 60`, `--period 15` (seconds per turn), `--snow 170`, `--no-snow`, `--no-grow` (start fully decorated), `--no-banner`.
 
 ## Web version
 
@@ -27,26 +27,29 @@ The page holds every frame pre-rendered: the opening plays once (15 s) and is fo
 
 | time | what happens |
 |------|--------------|
-| 0–1 s | snow settles on the ground, the trunk rises |
+| 0–1 s | snow settles, the trunk rises |
 | 0.4–7 s | branches unfold whorl by whorl, bottom to top |
-| 7–11.2 s | the lighting: about 3,400 lights switch on in a spiral sweep up the tree |
-| 11.3 s | the star bursts on |
-| 12–14 s | MERRY CHRISTMAS appears letter by letter |
+| 6.6–9 s | gold garlands drape round the tree |
+| 7–10 s | ornaments pop on |
+| 8.4–10.4 s | presents appear underneath |
+| 9.4–11.2 s | the twinkle lights switch on |
+| 11.3 s | the star lights up |
+| 12–13.4 s | the title and greeting fade in (web; the terminal draws a block-letter banner) |
 
 ## How it looks the way it does
 
-- **Natural spruce shape:** the tree is grown from 30 whorls of branch sprays. Each spray rises a little and then droops, with lower sides and some randomness in length, so the outline is ragged like a real spruce, not a stack of cones.
-- **Lights:** most burn steady with a faint shimmer, and one in five twinkles. They're emissive (lighting doesn't dim them) and bleed a little colour onto the needles around them.
-- **The star:** a filled five-point star inside 24 sharp spikes, each drawn with the glyph that matches its direction (`- / | \`). It always faces the viewer while the tree turns, and throws a soft halo into the dark.
+- **Layered fir:** the tree is grown from 34 whorls of branch sprays that rise a little and then droop. Within each of seven layers the lowest branches reach furthest, which gives the stepped silhouette, and the hanging edges of each spray sit in shadow.
+- **Decorations** are placed on real branch tips: ornaments hang just below them, the garlands follow the measured outline of the foliage and sag between branches, and the lights sit just outside the needles.
+- **Glow:** lights and the star ignore the lighting, bleed a little colour onto nearby needles, and the star throws a soft gold halo into the dark. The star always faces the viewer while the tree turns.
 
 ## Files
 
 | file | contents |
 |------|----------|
 | `main.py` | terminal entry point, terminal setup/restore, animation loop |
-| `tree.py` | the scene: the spruce (whorls of drooping branch sprays), trunk, snowy ground, the lights and the crystal star |
+| `tree.py` | the scene: the layered fir, trunk, snow mound, garlands, ornaments, lights, star and presents |
 | `snow.py` | falling snow in world space, exactly loopable |
-| `banner.py` | the block-letter MERRY CHRISTMAS banner, with snow caps and a gold shimmer |
+| `banner.py` | the terminal's block-letter MERRY CHRISTMAS banner, with snow caps and a gold shimmer |
 | `renderer.py` | grow-in animation, rotation, projection, Z-buffer, lighting, glyph shading, light glow and star halo, ANSI output |
 | `geometry.py` | point-cloud container and helpers |
 | `export_web.py` | renders the opening and the loop into a self-contained web page |

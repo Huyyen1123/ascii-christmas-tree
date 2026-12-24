@@ -228,8 +228,8 @@ class Renderer:
             halo = self._blur(star_img.reshape(H, W, 3), (0.2, 0.35, 0.55, 0.8, 1, 0.8, 0.55, 0.35, 0.2),
                               (0.3, 0.7, 1, 0.7, 0.3)).reshape(-1, 3) / 6.0
             strength = halo.max(axis=1)
-            halo_c = ~filled & (strength > 0.2)
-            grid[halo_c] = np.clip(halo[halo_c] * 1.1, 0, 0.55)
+            halo_c = ~filled & (strength > 0.14)
+            grid[halo_c] = np.clip(halo[halo_c] * 1.4, 0, 0.7)
 
         rgb = (np.clip(grid, 0, 1) ** 0.78 * 255).astype(np.int32)
 
@@ -245,7 +245,7 @@ class Renderer:
             g[r] = self.ramp[(level * len(self.ramp)).astype(np.int32)]
         fo = fol[src]
         if fo.any():         # needles: denser glyphs where the light falls
-            level = np.clip((lum[fo] - 0.1) / 0.7, 0, 0.999)
+            level = np.clip((lum[fo] - 0.06) / 0.6, 0, 0.999)
             g[fo] = self.fol_ramp[(level * len(self.fol_ramp)).astype(np.int32)]
         out_c[cell] = g
         if halo_c.any():
